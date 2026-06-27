@@ -570,7 +570,7 @@ namespace ShogiBeyond
 
     public sealed class ShogiBeyondApp : MonoBehaviour
     {
-        private const string AppBuild = "Unity Supabase build 2026-06-27-37";
+        private const string AppBuild = "Unity Supabase build 2026-06-27-44";
         private const string PlayerNameKey = "shogi_beyond_player_name";
         private readonly Dictionary<PieceKind, int> _costs = new Dictionary<PieceKind, int>
         {
@@ -877,11 +877,12 @@ namespace ShogiBeyond
             var modeFrame = DrawModeFrameLocal(root, new Vector2(0.5f, 0.53f), new Vector2(990, 960));
             if (animateIntro) StartCoroutine(AnimateIntroPanel(modeFrame, new Vector2(180, 0), 0.03f, 0.2f));
 
-            ModeButton(modeFrame, "NORMAL SHOGI", new Vector2(-215, 230), ShogiBeyondTheme.AlertRed, animateIntro, 0.22f, () => StartCoroutine(StartOnlineMode(GameMode.Normal)));
-            ModeButton(modeFrame, "COST SHOGI", new Vector2(215, 230), ShogiBeyondTheme.RetroOrange, animateIntro, 0.36f, ShowCost);
-            ModeButton(modeFrame, "MERGE SHOGI", new Vector2(-215, -30), ShogiBeyondTheme.PanelBlue, animateIntro, 0.3f, () => StartCoroutine(StartOnlineMode(GameMode.Merge)));
-            ModeButton(modeFrame, "GACHA SHOGI", new Vector2(215, -30), ShogiBeyondTheme.Mint, animateIntro, 0.48f, ShowGacha);
-            ModeButton(modeFrame, "CPU BATTLE", new Vector2(-215, -290), ShogiBeyondTheme.Seafoam, animateIntro, 0.42f, () => Toast(root, "CPU Battle is shown in menu only."));
+            var modeButtons = LocalContainer(modeFrame, "ModeButtons", Vector2.zero, new Vector2(900, 780));
+            ModeButton(modeButtons, "NORMAL SHOGI", new Vector2(-215, 230), ShogiBeyondTheme.AlertRed, animateIntro, 0.22f, () => StartCoroutine(ShowModeActionMenu(modeFrame, modeButtons, GameMode.Normal)));
+            ModeButton(modeButtons, "COST SHOGI", new Vector2(215, 230), ShogiBeyondTheme.RetroOrange, animateIntro, 0.36f, () => StartCoroutine(ShowModeActionMenu(modeFrame, modeButtons, GameMode.Cost)));
+            ModeButton(modeButtons, "MERGE SHOGI", new Vector2(-215, -30), ShogiBeyondTheme.PanelBlue, animateIntro, 0.3f, () => StartCoroutine(ShowModeActionMenu(modeFrame, modeButtons, GameMode.Merge)));
+            ModeButton(modeButtons, "GACHA SHOGI", new Vector2(215, -30), ShogiBeyondTheme.Mint, animateIntro, 0.48f, () => StartCoroutine(ShowModeActionMenu(modeFrame, modeButtons, GameMode.Gacha)));
+            ModeButton(modeButtons, "CPU BATTLE", new Vector2(-215, -290), ShogiBeyondTheme.Seafoam, animateIntro, 0.42f, () => Toast(root, "CPU Battle is shown in menu only."));
 
             AstroButton(root, "ONLINE LOBBY", new Vector2(0.5f, 0.115f), new Vector2(720, 96), ShogiBeyondTheme.AlertRed, ShogiBeyondTheme.RetroCream, ShowOnline);
 
@@ -899,7 +900,7 @@ namespace ShogiBeyond
             frame.anchoredPosition = Vector2.zero;
 
             var image = frame.gameObject.AddComponent<Image>();
-            image.sprite = ModeTitleWindowSprite();
+            image.sprite = EdgeTrapezoidWindowSprite();
             image.type = Image.Type.Simple;
             image.color = Color.white;
             image.raycastTarget = false;
@@ -910,12 +911,12 @@ namespace ShogiBeyond
             return frame;
         }
 
-        private static Sprite _modeTitleWindowSprite;
+        private static Sprite _edgeTrapezoidWindowSprite;
 
-        private static Sprite ModeTitleWindowSprite()
+        private static Sprite EdgeTrapezoidWindowSprite()
         {
-            if (_modeTitleWindowSprite != null)
-                return _modeTitleWindowSprite;
+            if (_edgeTrapezoidWindowSprite != null)
+                return _edgeTrapezoidWindowSprite;
 
             const int width = 560;
             const int height = 92;
@@ -946,8 +947,8 @@ namespace ShogiBeyond
 
             texture.SetPixels32(pixels);
             texture.Apply();
-            _modeTitleWindowSprite = Sprite.Create(texture, new Rect(0, 0, width, height), new Vector2(0f, 0.5f), 100f);
-            return _modeTitleWindowSprite;
+            _edgeTrapezoidWindowSprite = Sprite.Create(texture, new Rect(0, 0, width, height), new Vector2(0f, 0.5f), 100f);
+            return _edgeTrapezoidWindowSprite;
         }
 
         private static List<Vector2> BuildTitleWindowPolygon(float width, float height, float slant, float radius)
@@ -1061,10 +1062,245 @@ namespace ShogiBeyond
             target.localScale = Vector3.one;
         }
 
+        private System.Collections.IEnumerator AnimateModeSelectionTransition(RectTransform root, RectTransform titleWindow, RectTransform modeFrame, IEnumerator next)
+        {
+            var blocker = new GameObject("ModeTransitionBlocker");
+            blocker.transform.SetParent(root, false);
+            var blockerImage = blocker.AddComponent<Image>();
+            blockerImage.color = new Color(0f, 0f, 0f, 0f);
+            blockerImage.raycastTarget = true;
+            var blockerRt = blocker.GetComponent<RectTransform>();
+            blockerRt.anchorMin = Vector2.zero;
+            blockerRt.anchorMax = Vector2.one;
+            blockerRt.offsetMin = Vector2.zero;
+            blockerRt.offsetMax = Vector2.zero;
+            blocker.transform.SetAsLastSibling();
+
+            var titleGroup = EnsureCanvasGroup(titleWindow.gameObject);
+            var frameGroup = EnsureCanvasGroup(modeFrame.gameObject);
+            var titleStart = titleWindow.anchoredPosition;
+            var frameStart = modeFrame.anchoredPosition;
+            var elapsed = 0f;
+            const float duration = 0.28f;
+
+            while (elapsed < duration && titleWindow != null && modeFrame != null)
+            {
+                elapsed += Time.deltaTime;
+                var t = Mathf.Clamp01(elapsed / duration);
+                var eased = Mathf.SmoothStep(0f, 1f, t);
+                titleWindow.anchoredPosition = titleStart + new Vector2(-220f * eased, 0f);
+                modeFrame.anchoredPosition = frameStart + new Vector2(260f * eased, 0f);
+                titleGroup.alpha = 1f - eased;
+                frameGroup.alpha = 1f - eased;
+                blockerImage.color = new Color(0f, 0f, 0f, Mathf.Lerp(0f, 0.92f, eased));
+                yield return null;
+            }
+
+            if (next != null)
+                yield return next;
+        }
+
         private CanvasGroup EnsureCanvasGroup(GameObject target)
         {
             var group = target.GetComponent<CanvasGroup>();
             return group != null ? group : target.AddComponent<CanvasGroup>();
+        }
+
+        private RectTransform LocalContainer(Transform root, string name, Vector2 position, Vector2 size)
+        {
+            var go = new GameObject(name);
+            go.transform.SetParent(root, false);
+            var rt = go.AddComponent<RectTransform>();
+            rt.anchorMin = rt.anchorMax = new Vector2(0.5f, 0.5f);
+            rt.sizeDelta = size;
+            rt.anchoredPosition = position;
+            return rt;
+        }
+
+        private System.Collections.IEnumerator ShowModeActionMenu(RectTransform modeFrame, RectTransform modeButtons, GameMode mode)
+        {
+            var actionMenu = LocalContainer(modeFrame, "ModeActionMenu", new Vector2(180f, 0f), new Vector2(820, 650));
+            var group = EnsureCanvasGroup(actionMenu.gameObject);
+            group.alpha = 0f;
+            group.blocksRaycasts = false;
+
+            var initialState = InitialStateForModeAction(mode);
+            var accent = ModeAccent(mode);
+            ModeAction[] actions;
+
+            if (mode == GameMode.Cost)
+            {
+                actions = new[]
+                {
+                    new ModeAction("RANDOM MATCH", accent, () => StartCoroutine(AnimateActionMenuExitRight(actionMenu, StartRandomMatchImmediate(GameMode.Cost, initialState)))),
+                    new ModeAction("CREATE ROOM", accent, () => StartCoroutine(AnimateActionMenuExitRight(actionMenu, StartRoomCreateImmediate(GameMode.Cost, initialState)))),
+                    new ModeAction("BOARD SETUP", accent, () => StartCoroutine(AnimateActionMenuExitRight(actionMenu, ShowCostAfterMenuExit()))),
+                    new ModeAction("BACK", ShogiBeyondTheme.PanelBlue, () => StartCoroutine(HideModeActionMenu(modeButtons, actionMenu)))
+                };
+            }
+            else
+            {
+                actions = new[]
+                {
+                    new ModeAction("RANDOM MATCH", accent, () => StartCoroutine(AnimateActionMenuExitRight(actionMenu, StartRandomMatchImmediate(mode, initialState)))),
+                    new ModeAction("CREATE ROOM", accent, () => StartCoroutine(AnimateActionMenuExitRight(actionMenu, StartRoomCreateImmediate(mode, initialState)))),
+                    new ModeAction("BACK", ShogiBeyondTheme.PanelBlue, () => StartCoroutine(HideModeActionMenu(modeButtons, actionMenu)))
+                };
+            }
+
+            DrawModeActionMenuContent(actionMenu, ModeName(mode).ToUpperInvariant() + " MENU", actions);
+
+            var buttonsGroup = EnsureCanvasGroup(modeButtons.gameObject);
+            buttonsGroup.blocksRaycasts = false;
+            var buttonsStart = modeButtons.anchoredPosition;
+            var actionStart = actionMenu.anchoredPosition;
+            var elapsed = 0f;
+            const float duration = 0.24f;
+
+            while (elapsed < duration && modeButtons != null && actionMenu != null)
+            {
+                elapsed += Time.deltaTime;
+                var t = Mathf.SmoothStep(0f, 1f, Mathf.Clamp01(elapsed / duration));
+                modeButtons.anchoredPosition = buttonsStart + new Vector2(210f * t, 0f);
+                actionMenu.anchoredPosition = actionStart + new Vector2(-180f * t, 0f);
+                buttonsGroup.alpha = 1f - t;
+                group.alpha = t;
+                yield return null;
+            }
+
+            if (modeButtons == null || actionMenu == null) yield break;
+            modeButtons.gameObject.SetActive(false);
+            actionMenu.anchoredPosition = Vector2.zero;
+            group.alpha = 1f;
+            group.blocksRaycasts = true;
+        }
+
+        private System.Collections.IEnumerator HideModeActionMenu(RectTransform modeButtons, RectTransform actionMenu)
+        {
+            modeButtons.gameObject.SetActive(true);
+            var buttonsGroup = EnsureCanvasGroup(modeButtons.gameObject);
+            var actionGroup = EnsureCanvasGroup(actionMenu.gameObject);
+            buttonsGroup.alpha = 0f;
+            buttonsGroup.blocksRaycasts = false;
+            actionGroup.blocksRaycasts = false;
+            var buttonsStart = new Vector2(210f, 0f);
+            var actionStart = Vector2.zero;
+            modeButtons.anchoredPosition = buttonsStart;
+            actionMenu.anchoredPosition = actionStart;
+            var elapsed = 0f;
+            const float duration = 0.22f;
+
+            while (elapsed < duration && modeButtons != null && actionMenu != null)
+            {
+                elapsed += Time.deltaTime;
+                var t = Mathf.SmoothStep(0f, 1f, Mathf.Clamp01(elapsed / duration));
+                modeButtons.anchoredPosition = Vector2.Lerp(buttonsStart, Vector2.zero, t);
+                actionMenu.anchoredPosition = actionStart + new Vector2(160f * t, 0f);
+                buttonsGroup.alpha = t;
+                actionGroup.alpha = 1f - t;
+                yield return null;
+            }
+
+            if (modeButtons != null)
+            {
+                modeButtons.anchoredPosition = Vector2.zero;
+                buttonsGroup.alpha = 1f;
+                buttonsGroup.blocksRaycasts = true;
+            }
+            if (actionMenu != null)
+                Destroy(actionMenu.gameObject);
+        }
+
+        private struct ModeAction
+        {
+            public readonly string Label;
+            public readonly Color Accent;
+            public readonly Action Action;
+
+            public ModeAction(string label, Color accent, Action action)
+            {
+                Label = label;
+                Accent = accent;
+                Action = action;
+            }
+        }
+
+        private void DrawModeActionMenuContent(Transform root, string titleText, ModeAction[] actions)
+        {
+            const float titleY = 205f;
+            const float titleHeight = 78f;
+            const float titleToButtonsMargin = 40f;
+            const float buttonHeight = 104f;
+            const float gap = 14f;
+            var title = Text(root, titleText, 38, new Vector2(0.5f, 0.5f), new Vector2(720, titleHeight), ShogiBeyondTheme.RetroCream);
+            var titleRt = title.GetComponent<RectTransform>();
+            titleRt.anchoredPosition = new Vector2(0f, titleY);
+            title.fontStyle = FontStyle.Bold;
+
+            var firstButtonY = titleY - titleHeight * 0.5f - titleToButtonsMargin - buttonHeight * 0.5f;
+            for (var i = 0; i < actions.Length; i++)
+            {
+                var y = firstButtonY - i * (buttonHeight + gap);
+                var item = actions[i];
+                ModeActionButton(root, item.Label, new Vector2(0, y), item.Accent, item.Action);
+            }
+        }
+
+        private System.Collections.IEnumerator AnimateActionMenuExitRight(RectTransform actionMenu, IEnumerator next)
+        {
+            var group = EnsureCanvasGroup(actionMenu.gameObject);
+            group.blocksRaycasts = false;
+            var start = actionMenu.anchoredPosition;
+            var elapsed = 0f;
+            const float duration = 0.18f;
+            while (elapsed < duration && actionMenu != null)
+            {
+                elapsed += Time.deltaTime;
+                var t = Mathf.SmoothStep(0f, 1f, Mathf.Clamp01(elapsed / duration));
+                actionMenu.anchoredPosition = start + new Vector2(180f * t, 0f);
+                group.alpha = 1f - t;
+                yield return null;
+            }
+            if (next != null)
+                yield return next;
+        }
+
+        private System.Collections.IEnumerator ShowCostAfterMenuExit()
+        {
+            ShowCost();
+            yield break;
+        }
+
+        private void ModeActionButton(Transform root, string label, Vector2 position, Color accent, Action action)
+        {
+            UiBlock(root, position, new Vector2(560, 104), ShogiBeyondTheme.RetroCream, 14);
+            UiBlock(root, position, new Vector2(536, 80), ShogiBeyondTheme.DeepNavy, 10);
+            var button = LocalButton(root, label, position, new Vector2(560, 104), WithAlpha(ShogiBeyondTheme.DeepNavy, 0.01f), action);
+            var text = button.GetComponentInChildren<Text>();
+            text.color = ShogiBeyondTheme.RetroCream;
+            text.fontStyle = FontStyle.Bold;
+            text.fontSize = 30;
+            UiBlock(root, position + new Vector2(-248, 0), new Vector2(12, 62), accent, 4);
+        }
+
+        private ShogiState InitialStateForModeAction(GameMode mode)
+        {
+            if (mode == GameMode.Gacha)
+                return ShogiState.CreateGacha(_gachaWeights);
+            if (mode == GameMode.Cost)
+                return ShogiState.CreateCost(_costSetup);
+            return null;
+        }
+
+        private Color ModeAccent(GameMode mode)
+        {
+            switch (mode)
+            {
+                case GameMode.Cost: return ShogiBeyondTheme.RetroOrange;
+                case GameMode.Merge: return ShogiBeyondTheme.PanelBlue;
+                case GameMode.Gacha: return ShogiBeyondTheme.Mint;
+                default: return ShogiBeyondTheme.AlertRed;
+            }
         }
 
         private void DrawDebugChromeToggle(RectTransform root)
@@ -1156,7 +1392,7 @@ namespace ShogiBeyond
 
         private void DrawHamburger(RectTransform root, Vector2 anchor)
         {
-            var button = Button(root, "", anchor, new Vector2(90, 72), WithAlpha(ShogiBeyondTheme.DeepNavy, 0.01f), () =>
+            var button = Button(root, "", anchor, new Vector2(132, 74), WithAlpha(ShogiBeyondTheme.DeepNavy, 0.01f), () =>
             {
                 _modeMenuOpen = !_modeMenuOpen;
                 _skipNextModeIntro = true;
@@ -1164,31 +1400,32 @@ namespace ShogiBeyond
             });
             button.GetComponent<Image>().raycastTarget = true;
             for (var i = 0; i < 3; i++)
-                AstroBlock(root, anchor + new Vector2(0f, 0.012f - i * 0.012f), new Vector2(54, 8), ShogiBeyondTheme.RetroCream, 0f, 4);
+                AstroBlock(root, anchor + new Vector2(0f, 0.014f - i * 0.014f), new Vector2(82, 9), ShogiBeyondTheme.RetroCream, 0f, 5);
         }
 
         private void DrawModeMenu(RectTransform root)
         {
             var modal = new GameObject("ModeMenu").AddComponent<RectTransform>();
             modal.SetParent(root, false);
-            modal.anchorMin = modal.anchorMax = new Vector2(0.78f, 0.69f);
-            modal.sizeDelta = new Vector2(300, 360);
+            modal.anchorMin = modal.anchorMax = new Vector2(0.5f, 0.52f);
+            modal.sizeDelta = new Vector2(792, 430);
             modal.anchoredPosition = Vector2.zero;
 
-            UiBlock(modal, new Vector2(8, -8), new Vector2(312, 372), ShogiBeyondTheme.Ink, 18);
-            UiBlock(modal, Vector2.zero, new Vector2(306, 366), ShogiBeyondTheme.RetroCream, 18);
+            UiBlock(modal, new Vector2(10, -10), new Vector2(810, 448), ShogiBeyondTheme.Ink, 22);
+            UiBlock(modal, Vector2.zero, new Vector2(792, 430), ShogiBeyondTheme.RetroCream, 22);
 
-            DrawMenuItem(modal, "USER NAME", new Vector2(0, 108), ShowName);
-            DrawMenuItem(modal, "COST EDIT", new Vector2(0, 42), ShowCost);
-            DrawMenuItem(modal, "STATS", new Vector2(0, -24), ShowStats);
-            DrawMenuItem(modal, "TITLE", new Vector2(0, -108), ShowTitle);
+            DrawMenuItem(modal, "USER NAME", new Vector2(-183, 103), ShowName);
+            DrawMenuItem(modal, "COST EDIT", new Vector2(183, 103), ShowCost);
+            DrawMenuItem(modal, "STATS", new Vector2(-183, -27), ShowStats);
+            DrawMenuItem(modal, "TITLE", new Vector2(183, -27), ShowTitle);
+            DrawMenuCloseButton(modal, new Vector2(0, -158));
         }
 
         private void DrawMenuItem(Transform root, string label, Vector2 position, Action action)
         {
-            UiBlock(root, position, new Vector2(256, 62), ShogiBeyondTheme.RetroCream, 12);
-            UiBlock(root, position, new Vector2(234, 44), ShogiBeyondTheme.SpaceNavy, 8);
-            var button = LocalButton(root, label, position, new Vector2(230, 62), WithAlpha(ShogiBeyondTheme.SpaceNavy, 0.01f), () =>
+            UiBlock(root, position, new Vector2(360, 124), ShogiBeyondTheme.RetroCream, 14);
+            UiBlock(root, position, new Vector2(336, 100), ShogiBeyondTheme.SpaceNavy, 10);
+            var button = LocalButton(root, label, position, new Vector2(360, 124), WithAlpha(ShogiBeyondTheme.SpaceNavy, 0.01f), () =>
             {
                 _modeMenuOpen = false;
                 action();
@@ -1198,7 +1435,23 @@ namespace ShogiBeyond
             var text = button.GetComponentInChildren<Text>();
             text.color = ShogiBeyondTheme.RetroCream;
             text.fontStyle = FontStyle.Bold;
-            text.fontSize = 23;
+            text.fontSize = 29;
+        }
+
+        private void DrawMenuCloseButton(Transform root, Vector2 position)
+        {
+            UiBlock(root, position, new Vector2(726, 112), ShogiBeyondTheme.RetroCream, 14);
+            UiBlock(root, position, new Vector2(702, 88), ShogiBeyondTheme.SpaceNavy, 10);
+            var button = LocalButton(root, "CLOSE", position, new Vector2(726, 112), WithAlpha(ShogiBeyondTheme.SpaceNavy, 0.01f), () =>
+            {
+                _modeMenuOpen = false;
+                _skipNextModeIntro = true;
+                ShowMode();
+            });
+            var text = button.GetComponentInChildren<Text>();
+            text.color = ShogiBeyondTheme.RetroCream;
+            text.fontStyle = FontStyle.Bold;
+            text.fontSize = 28;
         }
 
         private void ShowStats()
@@ -1951,10 +2204,11 @@ namespace ShogiBeyond
             _supabaseStatus = "Created " + modeName + " room. Code: " + code + "\nMatch: " + matchId;
         }
 
-        private System.Collections.IEnumerator StartOnlineMode(GameMode mode, ShogiState initialState = null)
+        private System.Collections.IEnumerator StartOnlineMode(GameMode mode, ShogiState initialState = null, bool suppressModeRedraw = false)
         {
             _supabaseStatus = "Preparing online " + ModeName(mode) + "...";
-            ShowMode();
+            if (!suppressModeRedraw)
+                ShowMode();
 
             yield return SupabaseEnsureSignedIn();
             if (_supabaseSession == null || string.IsNullOrEmpty(_supabaseSession.access_token))
@@ -1979,6 +2233,105 @@ namespace ShogiBeyond
             {
                 ShowMode();
             }
+        }
+
+        private System.Collections.IEnumerator StartRoomCreateImmediate(GameMode mode, ShogiState initialState = null)
+        {
+            _selectedMode = mode;
+            _waitingForOpponent = true;
+            _supabaseLastRoomId = "";
+            _supabaseLastMatchId = "";
+            _lastRoomCode = "";
+            _supabaseMoveNumber = 0;
+            _supabaseStatus = "Creating " + ModeName(mode) + " room...";
+            ShowWaitingRoom();
+
+            yield return SupabaseEnsureSignedIn();
+            if (_supabaseSession == null || string.IsNullOrEmpty(_supabaseSession.access_token))
+            {
+                _waitingForOpponent = false;
+                _supabaseStatus = "Sign in failed. Please try again.";
+                ShowWaitingRoom();
+                yield break;
+            }
+
+            if (!string.IsNullOrWhiteSpace(_playerName))
+            {
+                _supabaseStatus = "Saving profile...";
+                ShowWaitingRoom();
+                yield return SupabaseUpsertProfile();
+            }
+
+            _supabaseStatus = "Creating room...";
+            ShowWaitingRoom();
+            yield return SupabaseCreateOnlineMatch(mode, "waiting", initialState);
+
+            if (_supabaseStatus.StartsWith("Created", StringComparison.Ordinal))
+            {
+                _waitingForOpponent = true;
+                _supabaseStatus = "Waiting for opponent. Share room code: " + _lastRoomCode;
+                StartRealtimeSubscription(_supabaseLastMatchId);
+            }
+            else
+            {
+                _waitingForOpponent = false;
+            }
+            ShowWaitingRoom();
+        }
+
+        private System.Collections.IEnumerator StartRandomMatchImmediate(GameMode mode, ShogiState fallbackInitialState = null)
+        {
+            _selectedMode = mode;
+            _waitingForOpponent = true;
+            _supabaseLastRoomId = "";
+            _supabaseLastMatchId = "";
+            _lastRoomCode = "";
+            _supabaseMoveNumber = 0;
+            _supabaseStatus = "Searching " + ModeName(mode) + " match...";
+            ShowWaitingRoom();
+
+            yield return SupabaseEnsureSignedIn();
+            if (_supabaseSession == null || string.IsNullOrEmpty(_supabaseSession.access_token))
+            {
+                _waitingForOpponent = false;
+                _supabaseStatus = "Sign in failed. Please try again.";
+                ShowWaitingRoom();
+                yield break;
+            }
+
+            var modeName = ModeName(mode);
+            using (var request = JsonRequest(RestUrl("rooms") + "?status=eq.waiting&mode=eq." + UnityWebRequest.EscapeURL(modeName) + "&select=*&order=created_at.asc&limit=1", "GET", "", _supabaseSession.access_token))
+            {
+                yield return request.SendWebRequest();
+                if (IsSuccess(request))
+                {
+                    var rooms = MiniJson.Deserialize(request.downloadHandler.text) as List<object>;
+                    if (rooms != null && rooms.Count > 0)
+                    {
+                        var room = rooms[0] as Dictionary<string, object>;
+                        _lastRoomCode = ValueString(room, "code");
+                        _supabaseStatus = "Match found. Joining room...";
+                        ShowWaitingRoom();
+                        yield return SupabaseJoinRoomByCode(_lastRoomCode);
+                        yield break;
+                    }
+                }
+            }
+
+            _supabaseStatus = "No waiting room found. Creating room...";
+            ShowWaitingRoom();
+            yield return SupabaseCreateOnlineMatch(mode, "waiting", fallbackInitialState);
+            if (_supabaseStatus.StartsWith("Created", StringComparison.Ordinal))
+            {
+                _waitingForOpponent = true;
+                _supabaseStatus = "Waiting for opponent. Share room code: " + _lastRoomCode;
+                StartRealtimeSubscription(_supabaseLastMatchId);
+            }
+            else
+            {
+                _waitingForOpponent = false;
+            }
+            ShowWaitingRoom();
         }
 
         private System.Collections.IEnumerator SupabaseSubmitFirstMove()
