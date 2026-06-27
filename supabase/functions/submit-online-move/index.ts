@@ -67,7 +67,7 @@ Deno.serve(async (request) => {
         winner: result.state.winner,
         result_reason: result.state.resultReason,
         completed_at: result.state.status === "completed" ? result.acceptedMove.acceptedAt : null,
-        update_at: new Date().toISOString(),
+        updated_at: new Date().toISOString(),
       })
       .eq("id", payload.matchId);
 

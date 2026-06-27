@@ -26,7 +26,7 @@ The function currently expects these columns:
 - `winner`
 - `result_reason`
 - `created_at`
-- `update_at`
+- `updated_at`
 - `completed_at`
 
 `authoritative_state` is the authoritative JSON state:
@@ -75,6 +75,12 @@ Migration / setup SQL:
 
 ```text
 supabase/migrations/202606250001_add_match_results.sql
+supabase/migrations/202606250002_allow_authenticated_match_setup.sql
+supabase/migrations/202606260001_allow_authenticated_profiles.sql
+supabase/migrations/202606260002_profiles_columns.sql
+supabase/migrations/202606260003_allow_normal_online_mode.sql
+supabase/migrations/202606260004_fix_authoritative_state_column.sql
+supabase/migrations/202606260005_allow_online_status_values.sql
 ```
 
 Verification-only test match SQL:

@@ -57,7 +57,7 @@ export function validateAndApplyNormalMove(
 ): MoveValidationResult {
   const state = normalizeState(currentState);
 
-  if (state.mode !== "normal") return fail("Only normal shogi is supported by this initial validator.");
+  if (!["normal", "gacha", "cost", "merge"].includes(state.mode)) return fail("Unsupported match mode.");
   if (state.status !== "started" && state.status !== "ready") return fail("Match is not active.");
   if (state.winner) return fail("Match is already completed.");
   if (state.turn !== player) return fail("It is not this player's turn.");
@@ -65,7 +65,7 @@ export function validateAndApplyNormalMove(
   if (!inBoard(request.to)) return fail("Destination is outside the board.");
 
   const legalMoves = request.dropPiece
-    ? legalDrops(state, player, request.dropPiece)
+    ? legalDrops(state, player, request.dropPiece, true, state.mode === "merge")
     : request.from
       ? legalMovesFrom(state, request.from, player)
       : [];
@@ -81,7 +81,7 @@ export function validateAndApplyNormalMove(
   const captured = applyMoveUnchecked(next, selected, Boolean(request.promote || selected.mustPromote));
   next.moveNumber += 1;
 
-  if (captured?.kind === "king") {
+  if (captured?.kind === "king" || captured?.materials?.includes("king")) {
     next.status = "completed";
     next.winner = player;
     next.resultReason = "king_captured";
@@ -118,6 +118,7 @@ export function validateAndApplyNormalMove(
     winner: next.winner ?? null,
     resultReason: next.resultReason ?? null,
     acceptedAt: nowIso,
+    isMerge: selected.isMerge ?? false,
   };
   next.lastMove = acceptedMove;
 
@@ -130,6 +131,7 @@ interface LegalMove {
   dropPiece?: PieceKind | null;
   canPromote?: boolean;
   mustPromote?: boolean;
+  isMerge?: boolean;
 }
 
 function legalMovesFrom(state: MatchState, from: BoardPos, player: PlayerSide): LegalMove[] {
@@ -141,7 +143,7 @@ function legalMovesFrom(state: MatchState, from: BoardPos, player: PlayerSide): 
     .filter((move) => !leavesOwnKingInCheck(state, move, player));
 }
 
-function legalDrops(state: MatchState, player: PlayerSide, dropPiece: PieceKind, enforcePawnDropMate = true): LegalMove[] {
+function legalDrops(state: MatchState, player: PlayerSide, dropPiece: PieceKind, enforcePawnDropMate = true, includeMergeTargets = false): LegalMove[] {
   if (!HAND_KINDS.includes(dropPiece)) return [];
   if ((state.hands[player][dropPiece] ?? 0) <= 0) return [];
 
@@ -149,11 +151,16 @@ function legalDrops(state: MatchState, player: PlayerSide, dropPiece: PieceKind,
   for (let y = 0; y < BOARD_SIZE; y++) {
     for (let x = 0; x < BOARD_SIZE; x++) {
       const to = { x, y };
-      if (getCell(state.board, to)) continue;
-      if (!canDropPiece(state, player, dropPiece, to)) continue;
-      const move = { to, dropPiece };
-      if (enforcePawnDropMate && dropPiece === "pawn" && isPawnDropMate(state, player, move)) continue;
-      if (!leavesOwnKingInCheck(state, move, player)) moves.push(move);
+      const target = getCell(state.board, to);
+      if (!target) {
+        if (!canDropPiece(state, player, dropPiece, to)) continue;
+        const move = { to, dropPiece };
+        if (enforcePawnDropMate && dropPiece === "pawn" && isPawnDropMate(state, player, move)) continue;
+        if (!leavesOwnKingInCheck(state, move, player)) moves.push(move);
+      } else if (includeMergeTargets && target.owner === player && target.kind !== "merged" && canMerge(target.kind, dropPiece)) {
+        const move = { to, dropPiece, isMerge: true };
+        if (!leavesOwnKingInCheck(state, move, player)) moves.push(move);
+      }
     }
   }
   return moves;
@@ -168,7 +175,7 @@ function allLegalMoves(state: MatchState, player: PlayerSide, enforcePawnDropMat
       if (cell?.owner === player) moves.push(...legalMovesFrom(state, pos, player));
     }
   }
-  for (const kind of HAND_KINDS) moves.push(...legalDrops(state, player, kind, enforcePawnDropMate));
+  for (const kind of HAND_KINDS) moves.push(...legalDrops(state, player, kind, enforcePawnDropMate, state.mode === "merge"));
   return moves;
 }
 
@@ -195,6 +202,22 @@ function pseudoMovesFrom(state: MatchState, from: BoardPos, source: Piece): Lega
 
 function moveVectors(piece: Piece): Vector[] {
   const forward = piece.owner === "sente" ? -1 : 1;
+  if (piece.kind === "merged" && piece.materials?.length) {
+    const seen = new Set<string>();
+    const vectors: Vector[] = [];
+    for (const material of piece.materials) {
+      for (const vector of moveVectors({ kind: material, owner: piece.owner })) {
+        const key = `${vector.x},${vector.y},${vector.slide}`;
+        if (!seen.has(key)) {
+          seen.add(key);
+          vectors.push(vector);
+        }
+      }
+    }
+    if (piece.materials.filter((kind) => kind === "pawn").length >= 2) vectors.push({ x: 0, y: forward * 2, slide: false });
+    if (piece.materials.includes("pawn") && piece.materials.includes("gold")) vectors.push({ x: 0, y: forward * 2, slide: false });
+    return vectors;
+  }
   const gold: Vector[] = [
     { x: 0, y: forward, slide: false },
     { x: -1, y: forward, slide: false },
@@ -253,7 +276,13 @@ function applyMoveUnchecked(state: MatchState, move: LegalMove, promote: boolean
 
   if (move.dropPiece) {
     state.hands[player][move.dropPiece] = (state.hands[player][move.dropPiece] ?? 0) - 1;
-    setCell(state.board, move.to, piece(move.dropPiece, player));
+    if (move.isMerge) {
+      const base = getCell(state.board, move.to);
+      if (!base) throw new Error("merge target does not exist");
+      setCell(state.board, move.to, { kind: "merged", owner: player, materials: [base.kind, move.dropPiece] });
+    } else {
+      setCell(state.board, move.to, piece(move.dropPiece, player));
+    }
     return null;
   }
 
@@ -264,8 +293,15 @@ function applyMoveUnchecked(state: MatchState, move: LegalMove, promote: boolean
 
   setCell(state.board, move.from, null);
   if (captured && captured.kind !== "king") {
-    const handKind = demote(captured.kind);
-    state.hands[player][handKind] = (state.hands[player][handKind] ?? 0) + 1;
+    if (captured.kind === "merged" && captured.materials?.length) {
+      for (const material of captured.materials) {
+        const handKind = demote(material);
+        if (handKind !== "king") state.hands[player][handKind] = (state.hands[player][handKind] ?? 0) + 1;
+      }
+    } else {
+      const handKind = demote(captured.kind);
+      state.hands[player][handKind] = (state.hands[player][handKind] ?? 0) + 1;
+    }
   }
 
   const moved = promote && PROMOTABLE.has(moving.kind) ? piece(promoteKind(moving.kind), player) : moving;
@@ -320,13 +356,47 @@ function findKing(state: MatchState, player: PlayerSide): BoardPos | null {
   for (let y = 0; y < BOARD_SIZE; y++) {
     for (let x = 0; x < BOARD_SIZE; x++) {
       const cell = state.board[y][x];
-      if (cell?.owner === player && cell.kind === "king") return { x, y };
+      if (cell?.owner === player && (cell.kind === "king" || cell.materials?.includes("king"))) return { x, y };
     }
   }
   return null;
 }
 
+function canMerge(boardKind: PieceKind, handKind: PieceKind): boolean {
+  const a = demote(boardKind);
+  const b = demote(handKind);
+  if (a === "king" && (b === "pawn" || b === "gold")) return true;
+  if (b === "king" && (a === "pawn" || a === "gold")) return true;
+  const key = [a, b].sort().join(":");
+  return new Set([
+    "pawn:pawn",
+    "lance:pawn",
+    "knight:pawn",
+    "pawn:silver",
+    "gold:pawn",
+    "knight:lance",
+    "lance:silver",
+    "knight:silver",
+    "bishop:pawn",
+    "pawn:rook",
+  ]).has(key);
+}
+
 function normalizeState(state: MatchState): MatchState {
+  if (!state || !isValidBoard(state.board)) {
+    const initial = createInitialNormalState();
+    return {
+      ...initial,
+      mode: state?.mode ?? "normal",
+      turn: state?.turn ?? initial.turn,
+      moveNumber: state?.moveNumber ?? initial.moveNumber,
+      status: state?.status ?? initial.status,
+      winner: state?.winner ?? null,
+      resultReason: state?.resultReason ?? null,
+      lastMove: state?.lastMove ?? null,
+    };
+  }
+
   const normalized = cloneState(state);
   normalized.mode ??= "normal";
   normalized.turn ??= "sente";
@@ -337,6 +407,12 @@ function normalizeState(state: MatchState): MatchState {
   normalized.hands.gote = { ...emptyHands().gote, ...(normalized.hands.gote ?? {}) };
   normalized.positionHistory ??= [positionKey(normalized)];
   return normalized;
+}
+
+function isValidBoard(board: unknown): board is Board {
+  return Array.isArray(board) &&
+    board.length === BOARD_SIZE &&
+    board.every((row) => Array.isArray(row) && row.length === BOARD_SIZE);
 }
 
 function emptyBoard(): Board {

@@ -14,7 +14,8 @@ export type PieceKind =
   | "pro_knight"
   | "pro_silver"
   | "horse"
-  | "dragon";
+  | "dragon"
+  | "merged";
 
 export type MatchMode = "normal" | "gacha" | "cost" | "merge";
 
@@ -28,6 +29,7 @@ export interface BoardPos {
 export interface Piece {
   kind: PieceKind;
   owner: PlayerSide;
+  materials?: PieceKind[];
 }
 
 export type BoardCell = Piece | null;
@@ -71,6 +73,7 @@ export interface AcceptedMove {
   winner?: PlayerSide | null;
   resultReason?: string | null;
   acceptedAt: string;
+  isMerge?: boolean;
 }
 
 export interface MoveValidationResult {

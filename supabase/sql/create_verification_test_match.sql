@@ -1,7 +1,29 @@
 -- Run this manually only in the verification Supabase project.
 -- It creates one normal match for the two supplied test users.
+-- Replace the room insert block if your rooms table has different required columns.
 
-with test_match as (
+with test_room as (
+  insert into public.rooms (
+    id,
+    code,
+    mode,
+    status,
+    host_player_id,
+    created_at,
+    updated_at
+  )
+  values (
+    gen_random_uuid(),
+    'TEST01',
+    'normal',
+    'started',
+    '08af933a-1104-4e9a-854b-1c97382d5445'::uuid,
+    now(),
+    now()
+  )
+  returning id
+),
+test_match as (
   insert into public.matches (
     id,
     room_id,
@@ -14,12 +36,12 @@ with test_match as (
     winner,
     result_reason,
     created_at,
-    update_at,
+    updated_at,
     completed_at
   )
   values (
     gen_random_uuid(),
-    null,
+    (select id from test_room),
     'normal',
     'started',
     'sente',

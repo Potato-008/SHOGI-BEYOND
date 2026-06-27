@@ -1,8 +1,13 @@
 using System;
+using System.Collections;
 using System.Collections.Generic;
 using System.Linq;
+using System.Net.WebSockets;
+using System.Threading;
+using System.Threading.Tasks;
 using UnityEngine;
 using UnityEngine.EventSystems;
+using UnityEngine.Networking;
 using UnityEngine.UI;
 
 namespace ShogiBeyond
@@ -14,6 +19,35 @@ namespace ShogiBeyond
     {
         King, Pawn, Lance, Knight, Silver, Gold, Bishop, Rook,
         ProPawn, ProLance, ProKnight, ProSilver, Horse, Dragon, Merged
+    }
+
+    public static class ShogiBeyondTheme
+    {
+        public static readonly Color Cream = new Color32(238, 232, 215, 255);
+        public static readonly Color Ink = new Color32(9, 10, 12, 255);
+        public static readonly Color LogoPurple = new Color32(105, 77, 150, 255);
+        public static readonly Color Mint = new Color32(140, 218, 206, 255);
+        public static readonly Color Seafoam = new Color32(93, 178, 168, 255);
+        public static readonly Color Sun = new Color32(255, 205, 35, 255);
+        public static readonly Color Coral = new Color32(255, 92, 115, 255);
+        public static readonly Color HotPink = new Color32(239, 63, 121, 255);
+        public static readonly Color Lime = new Color32(190, 255, 5, 255);
+        public static readonly Color SpaceNavy = new Color32(7, 15, 42, 255);
+        public static readonly Color DeepNavy = new Color32(10, 22, 55, 255);
+        public static readonly Color PanelBlue = new Color32(36, 72, 100, 255);
+        public static readonly Color RetroCream = new Color32(255, 222, 153, 255);
+        public static readonly Color RetroOrange = new Color32(255, 126, 35, 255);
+        public static readonly Color AlertRed = new Color32(245, 55, 52, 255);
+
+        public static readonly Color[] LogoLayerColors =
+        {
+            HotPink,
+            Coral,
+            Sun,
+            Seafoam,
+            Mint,
+            LogoPurple
+        };
     }
 
     [Serializable]
@@ -536,6 +570,7 @@ namespace ShogiBeyond
 
     public sealed class ShogiBeyondApp : MonoBehaviour
     {
+        private const string AppBuild = "Unity Supabase build 2026-06-27-37";
         private const string PlayerNameKey = "shogi_beyond_player_name";
         private readonly Dictionary<PieceKind, int> _costs = new Dictionary<PieceKind, int>
         {
@@ -551,6 +586,25 @@ namespace ShogiBeyond
         private Canvas _canvas;
         private Font _font;
         private string _playerName;
+        private SupabaseConfig _supabaseConfig;
+        private SupabaseSession _supabaseSession;
+        private string _supabaseStatus = "Not connected.";
+        private string _supabaseLastRoomId = "";
+        private string _supabaseLastMatchId = "";
+        private int _supabaseMoveNumber;
+        private string _lastRoomCode = "";
+        private string _invitePlayerId = "";
+        private string _pollingMatchId = "";
+        private string _realtimeMatchId = "";
+        private ClientWebSocket _realtimeSocket;
+        private CancellationTokenSource _realtimeCts;
+        private int _realtimeRef;
+        private bool _waitingForOpponent;
+        private bool _cleanupRequestedThisSession;
+        private bool _modeMenuOpen;
+        private bool _modeDebugHideChrome;
+        private bool _skipNextModeIntro;
+        private string _gameStatus = "Tap a piece.";
         private ShogiState _game;
         private GameMode _selectedMode = GameMode.Normal;
         private BoardPos? _selectedBoard;
@@ -558,6 +612,7 @@ namespace ShogiBeyond
         private List<MoveOption> _activeMoves = new List<MoveOption>();
         private readonly PieceKind?[,] _costSetup = new PieceKind?[9, 3];
         private readonly Dictionary<GameMode, int[]> _stats = new Dictionary<GameMode, int[]>();
+        private readonly Queue<Action> _mainThreadActions = new Queue<Action>();
 
         [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.AfterSceneLoad)]
         private static void Bootstrap()
@@ -574,9 +629,31 @@ namespace ShogiBeyond
             _font = Resources.GetBuiltinResource<Font>("LegacyRuntime.ttf");
             if (_font == null) _font = Resources.GetBuiltinResource<Font>("Arial.ttf");
             _playerName = PlayerPrefs.GetString(PlayerNameKey, "");
+            _supabaseConfig = LoadSupabaseConfig();
             LoadStats();
             BuildCanvas();
             ShowTitle();
+        }
+
+        private void Update()
+        {
+            while (true)
+            {
+                Action action = null;
+                lock (_mainThreadActions)
+                {
+                    if (_mainThreadActions.Count > 0)
+                        action = _mainThreadActions.Dequeue();
+                }
+
+                if (action == null) break;
+                action();
+            }
+        }
+
+        private void OnDestroy()
+        {
+            StopRealtimeSubscription();
         }
 
         private void BuildCanvas()
@@ -603,9 +680,6 @@ namespace ShogiBeyond
         {
             for (var i = _canvas.transform.childCount - 1; i >= 0; i--)
                 Destroy(_canvas.transform.GetChild(i).gameObject);
-            _selectedBoard = null;
-            _selectedHand = null;
-            _activeMoves.Clear();
         }
 
         private RectTransform Panel(string name, Color color)
@@ -625,18 +699,118 @@ namespace ShogiBeyond
 
         private void ShowTitle()
         {
-            var root = Panel("Title", Color.black);
-            var title = Text(root, "SHOGI\nBEYOND", 112, new Vector2(0.5f, 0.62f), new Vector2(860, 280), Color.white);
-            title.fontStyle = FontStyle.BoldAndItalic;
-            title.alignment = TextAnchor.MiddleCenter;
-            StartCoroutine(FadeIn(title, 0.4f));
-            Text(root, "cyan / magenta / lime outline layers", 24, new Vector2(0.5f, 0.50f), new Vector2(700, 60), new Color(0.5f, 0.95f, 1f));
-            Button(root, "< < <   START   > > >", new Vector2(0.5f, 0.38f), new Vector2(620, 110), Color.white, () =>
+            var root = Panel("Title", ShogiBeyondTheme.Cream);
+            DrawLayeredTitleLogo(root);
+            Text(root, AppBuild, 18, new Vector2(0.5f, 0.945f), new Vector2(850, 36), ShogiBeyondTheme.Ink);
+            var start = Button(root, "START", new Vector2(0.5f, 0.245f), new Vector2(520, 88), ShogiBeyondTheme.LogoPurple, () =>
             {
                 if (IsBannedOrMaintenance()) ShowGuard(false);
                 else if (string.IsNullOrWhiteSpace(_playerName)) ShowName();
                 else ShowMode();
             });
+            var startText = start.GetComponentInChildren<Text>();
+            startText.color = ShogiBeyondTheme.Cream;
+            startText.fontStyle = FontStyle.Bold;
+        }
+
+        private void DrawLayeredTitleLogo(RectTransform root)
+        {
+            var finalOffsets = new[]
+            {
+                new Vector2(48, -48),
+                new Vector2(38, -38),
+                new Vector2(29, -29),
+                new Vector2(20, -20),
+                new Vector2(11, -11),
+                Vector2.zero
+            };
+
+            var layers = new List<Text>();
+            for (var i = 0; i < ShogiBeyondTheme.LogoLayerColors.Length; i++)
+            {
+                var layer = LogoText(root, ShogiBeyondTheme.LogoLayerColors[i], finalOffsets[i], i == ShogiBeyondTheme.LogoLayerColors.Length - 1);
+                layers.Add(layer);
+            }
+
+            StartCoroutine(AnimateLayeredLogo(layers, finalOffsets));
+        }
+
+        private Text LogoText(RectTransform root, Color color, Vector2 finalOffset, bool topLayer)
+        {
+            var text = Text(root, "SHOGI\nBEYOND", 148, new Vector2(0.5f, 0.62f), new Vector2(960, 440), color);
+            text.fontStyle = FontStyle.Bold;
+            text.alignment = TextAnchor.MiddleCenter;
+            text.horizontalOverflow = HorizontalWrapMode.Overflow;
+            text.verticalOverflow = VerticalWrapMode.Overflow;
+            text.resizeTextForBestFit = true;
+            text.resizeTextMinSize = 72;
+            text.resizeTextMaxSize = 156;
+            var outline = text.gameObject.AddComponent<Outline>();
+            outline.effectColor = ShogiBeyondTheme.Ink;
+            outline.effectDistance = topLayer ? new Vector2(7, -7) : new Vector2(4, -4);
+            var rt = text.GetComponent<RectTransform>();
+            rt.anchoredPosition = finalOffset + new Vector2(-520, 330);
+            var c = text.color;
+            c.a = 0f;
+            text.color = c;
+            return text;
+        }
+
+        private System.Collections.IEnumerator AnimateLayeredLogo(List<Text> layers, Vector2[] finalOffsets)
+        {
+            for (var i = 0; i < layers.Count; i++)
+            {
+                StartCoroutine(SlideLogoLayer(layers[i], finalOffsets[i], i * 0.055f));
+            }
+
+            yield return new WaitForSeconds((layers.Count - 1) * 0.055f + 0.42f + 0.14f + 0.12f);
+        }
+
+        private System.Collections.IEnumerator SlideLogoLayer(Text layer, Vector2 finalOffset, float delay)
+        {
+            yield return new WaitForSeconds(delay);
+            var rt = layer.GetComponent<RectTransform>();
+            var start = finalOffset + new Vector2(-520, 330);
+            var overshoot = finalOffset + new Vector2(24, -24);
+            var backSwing = finalOffset + new Vector2(-10, 10);
+            var color = layer.color;
+
+            for (var t = 0f; t < 0.42f; t += Time.deltaTime)
+            {
+                var p = EaseOutBack(Mathf.Clamp01(t / 0.42f));
+                rt.anchoredPosition = Vector2.LerpUnclamped(start, overshoot, p);
+                color.a = Mathf.Clamp01(t / 0.2f);
+                layer.color = color;
+                yield return null;
+            }
+
+            for (var t = 0f; t < 0.14f; t += Time.deltaTime)
+            {
+                var p = EaseOutCubic(Mathf.Clamp01(t / 0.14f));
+                rt.anchoredPosition = Vector2.Lerp(overshoot, backSwing, p);
+                yield return null;
+            }
+
+            for (var t = 0f; t < 0.12f; t += Time.deltaTime)
+            {
+                var p = EaseOutCubic(Mathf.Clamp01(t / 0.12f));
+                rt.anchoredPosition = Vector2.Lerp(backSwing, finalOffset, p);
+                yield return null;
+            }
+
+            rt.anchoredPosition = finalOffset;
+        }
+
+        private static float EaseOutBack(float x)
+        {
+            const float c1 = 1.70158f;
+            const float c3 = c1 + 1f;
+            return 1f + c3 * Mathf.Pow(x - 1f, 3f) + c1 * Mathf.Pow(x - 1f, 2f);
+        }
+
+        private static float EaseOutCubic(float x)
+        {
+            return 1f - Mathf.Pow(1f - x, 3f);
         }
 
         private System.Collections.IEnumerator FadeIn(Graphic graphic, float seconds)
@@ -656,11 +830,14 @@ namespace ShogiBeyond
 
         private void ShowName()
         {
-            var root = Panel("Name", Color.black);
-            Text(root, "PLAYER NAME", 64, new Vector2(0.5f, 0.68f), new Vector2(760, 100), Color.white);
-            var input = Input(root, string.IsNullOrWhiteSpace(_playerName) ? "" : _playerName, new Vector2(0.5f, 0.55f), new Vector2(760, 92));
-            var error = Text(root, "", 28, new Vector2(0.5f, 0.47f), new Vector2(760, 80), new Color(1f, 0.35f, 0.35f));
-            Button(root, "SAVE", new Vector2(0.5f, 0.38f), new Vector2(500, 92), Lime(), () =>
+            var root = Panel("Name", ShogiBeyondTheme.SpaceNavy);
+            DrawAstroBackground(root);
+            DrawAstroPanel(root, new Vector2(0.5f, 0.57f), new Vector2(960, 560), ShogiBeyondTheme.RetroCream);
+            DrawOrbitCluster(root, new Vector2(0.5f, 0.62f), 310f, 5, WithAlpha(ShogiBeyondTheme.RetroCream, 0.24f));
+            DrawAstroHeader(root, "USER NAME", new Vector2(0.5f, 0.705f), new Vector2(720, 86));
+            var input = Input(root, string.IsNullOrWhiteSpace(_playerName) ? "" : _playerName, new Vector2(0.5f, 0.555f), new Vector2(760, 92));
+            var error = Text(root, "", 26, new Vector2(0.5f, 0.475f), new Vector2(760, 80), ShogiBeyondTheme.Coral);
+            AstroButton(root, "SAVE", new Vector2(0.5f, 0.39f), new Vector2(500, 92), ShogiBeyondTheme.AlertRed, ShogiBeyondTheme.RetroCream, () =>
             {
                 var normalized = NormalizeName(input.text);
                 if (normalized.Length < 1)
@@ -671,8 +848,9 @@ namespace ShogiBeyond
                 _playerName = normalized.Substring(0, Math.Min(16, normalized.Length));
                 PlayerPrefs.SetString(PlayerNameKey, _playerName);
                 PlayerPrefs.Save();
-                ShowMode();
+                StartCoroutine(SupabaseSaveProfileThenShowMode());
             });
+            AstroButton(root, "TITLE", new Vector2(0.5f, 0.28f), new Vector2(330, 72), ShogiBeyondTheme.PanelBlue, ShogiBeyondTheme.Mint, ShowTitle);
         }
 
         private static string NormalizeName(string value)
@@ -682,39 +860,723 @@ namespace ShogiBeyond
 
         private void ShowMode()
         {
-            var root = Panel("Mode", Color.black);
-            Text(root, "SETECT MODE", 64, new Vector2(0.5f, 0.88f), new Vector2(850, 90), Color.white);
-            Text(root, "Player: " + _playerName, 30, new Vector2(0.36f, 0.81f), new Vector2(520, 60), Color.white);
-            Button(root, "Change", new Vector2(0.75f, 0.81f), new Vector2(220, 64), Color.white, ShowName);
-            Button(root, "Online Lobby", new Vector2(0.5f, 0.73f), new Vector2(700, 86), new Color(0.15f, 0.9f, 1f), ShowOnline);
+            var root = Panel("Mode", ShogiBeyondTheme.SpaceNavy);
+            DrawRetroFutureGridBackground(root);
+            var animateIntro = !_skipNextModeIntro;
+            _skipNextModeIntro = false;
 
-            ModeButton(root, "Normal Shogi", 0.62f, () => StartGame(GameMode.Normal));
-            ModeButton(root, "Cost Shogi", 0.53f, ShowCost);
-            ModeButton(root, "Merge Shogi", 0.44f, () => StartGame(GameMode.Merge));
-            ModeButton(root, "Gacha Shogi", 0.35f, ShowGacha);
-            ModeButton(root, "CPU Battle - Coming Soon", 0.26f, () => Toast(root, "CPU Battle is shown in menu only."));
-            Text(root, StatsText(), 24, new Vector2(0.5f, 0.14f), new Vector2(840, 140), Color.white);
+            DrawDebugChromeToggle(root);
+            if (_modeDebugHideChrome)
+                return;
+
+            Text(root, AppBuild, 14, new Vector2(0.5f, 0.985f), new Vector2(900, 28), WithAlpha(ShogiBeyondTheme.RetroCream, 0.75f));
+            var titleWindow = DrawModeTitleWindow(root, new Vector2(0f, 0.93f), new Vector2(560, 92));
+            if (animateIntro) StartCoroutine(AnimateIntroPanel(titleWindow, new Vector2(-140, 0), 0f, 0.18f));
+            DrawHamburger(root, new Vector2(0.91f, 0.93f));
+
+            var modeFrame = DrawModeFrameLocal(root, new Vector2(0.5f, 0.53f), new Vector2(990, 960));
+            if (animateIntro) StartCoroutine(AnimateIntroPanel(modeFrame, new Vector2(180, 0), 0.03f, 0.2f));
+
+            ModeButton(modeFrame, "NORMAL SHOGI", new Vector2(-215, 230), ShogiBeyondTheme.AlertRed, animateIntro, 0.22f, () => StartCoroutine(StartOnlineMode(GameMode.Normal)));
+            ModeButton(modeFrame, "COST SHOGI", new Vector2(215, 230), ShogiBeyondTheme.RetroOrange, animateIntro, 0.36f, ShowCost);
+            ModeButton(modeFrame, "MERGE SHOGI", new Vector2(-215, -30), ShogiBeyondTheme.PanelBlue, animateIntro, 0.3f, () => StartCoroutine(StartOnlineMode(GameMode.Merge)));
+            ModeButton(modeFrame, "GACHA SHOGI", new Vector2(215, -30), ShogiBeyondTheme.Mint, animateIntro, 0.48f, ShowGacha);
+            ModeButton(modeFrame, "CPU BATTLE", new Vector2(-215, -290), ShogiBeyondTheme.Seafoam, animateIntro, 0.42f, () => Toast(root, "CPU Battle is shown in menu only."));
+
+            AstroButton(root, "ONLINE LOBBY", new Vector2(0.5f, 0.115f), new Vector2(720, 96), ShogiBeyondTheme.AlertRed, ShogiBeyondTheme.RetroCream, ShowOnline);
+
+            if (_modeMenuOpen)
+                DrawModeMenu(root);
         }
 
-        private void ModeButton(RectTransform root, string label, float y, Action action)
+        private RectTransform DrawModeTitleWindow(RectTransform root, Vector2 anchor, Vector2 size)
         {
-            var b = Button(root, label, new Vector2(0.5f, y), new Vector2(760, 86), Lime(), action);
-            b.GetComponentInChildren<Text>().color = Color.black;
-            b.GetComponentInChildren<Text>().fontStyle = FontStyle.Bold;
+            var frame = new GameObject("ModeTitleWindow").AddComponent<RectTransform>();
+            frame.SetParent(root, false);
+            frame.pivot = new Vector2(0f, 0.5f);
+            frame.anchorMin = frame.anchorMax = anchor;
+            frame.sizeDelta = size;
+            frame.anchoredPosition = Vector2.zero;
+
+            var image = frame.gameObject.AddComponent<Image>();
+            image.sprite = ModeTitleWindowSprite();
+            image.type = Image.Type.Simple;
+            image.color = Color.white;
+            image.raycastTarget = false;
+            var title = Text(frame, "SELECT MODE", 36, new Vector2(0f, 0.5f), new Vector2(size.x - 70, size.y - 20), ShogiBeyondTheme.RetroCream);
+            title.GetComponent<RectTransform>().pivot = new Vector2(0f, 0.5f);
+            title.GetComponent<RectTransform>().anchoredPosition = new Vector2(22f, 0f);
+            title.fontStyle = FontStyle.Bold;
+            return frame;
+        }
+
+        private static Sprite _modeTitleWindowSprite;
+
+        private static Sprite ModeTitleWindowSprite()
+        {
+            if (_modeTitleWindowSprite != null)
+                return _modeTitleWindowSprite;
+
+            const int width = 560;
+            const int height = 92;
+            const int slant = 42;
+            const int border = 8;
+            var fill = new Color32(5, 9, 27, 255);
+            var texture = new Texture2D(width, height, TextureFormat.RGBA32, false);
+            texture.wrapMode = TextureWrapMode.Clamp;
+            var clear = new Color32(0, 0, 0, 0);
+            var pixels = new Color32[width * height];
+            for (var i = 0; i < pixels.Length; i++)
+                pixels[i] = clear;
+
+            var outer = BuildTitleWindowPolygon(width, height, slant, 12);
+            var inner = BuildTitleWindowPolygon(width - 12, height - border * 2, slant - 10, 8);
+            OffsetPolygon(inner, 0f, border);
+
+            for (var y = 0; y < height; y++)
+            {
+                for (var x = 0; x < width; x++)
+                {
+                    var p = new Vector2(x + 0.5f, y + 0.5f);
+                    if (!PointInPolygon(p, outer))
+                        continue;
+                    pixels[y * width + x] = PointInPolygon(p, inner) ? (Color32)fill : (Color32)ShogiBeyondTheme.RetroCream;
+                }
+            }
+
+            texture.SetPixels32(pixels);
+            texture.Apply();
+            _modeTitleWindowSprite = Sprite.Create(texture, new Rect(0, 0, width, height), new Vector2(0f, 0.5f), 100f);
+            return _modeTitleWindowSprite;
+        }
+
+        private static List<Vector2> BuildTitleWindowPolygon(float width, float height, float slant, float radius)
+        {
+            var topRight = new Vector2(width, height);
+            var bottomRight = new Vector2(width - slant, 0f);
+            var side = (bottomRight - topRight).normalized;
+            var points = new List<Vector2>
+            {
+                new Vector2(0f, height),
+                new Vector2(width - radius, height)
+            };
+            AddCurvePoints(points, topRight, new Vector2(width - radius, height), topRight + side * radius, 8);
+            points.Add(bottomRight - side * radius);
+            AddCurvePoints(points, bottomRight, bottomRight - side * radius, bottomRight + Vector2.left * radius, 8);
+            points.Add(Vector2.zero);
+            return points;
+        }
+
+        private static void AddCurvePoints(List<Vector2> points, Vector2 control, Vector2 start, Vector2 end, int segments)
+        {
+            for (var i = 1; i <= segments; i++)
+            {
+                var t = i / (float)segments;
+                var a = Vector2.Lerp(start, control, t);
+                var b = Vector2.Lerp(control, end, t);
+                points.Add(Vector2.Lerp(a, b, t));
+            }
+        }
+
+        private static void OffsetPolygon(List<Vector2> points, float x, float y)
+        {
+            for (var i = 0; i < points.Count; i++)
+                points[i] += new Vector2(x, y);
+        }
+
+        private static bool PointInPolygon(Vector2 point, List<Vector2> polygon)
+        {
+            var inside = false;
+            for (int i = 0, j = polygon.Count - 1; i < polygon.Count; j = i++)
+            {
+                var pi = polygon[i];
+                var pj = polygon[j];
+                if ((pi.y > point.y) == (pj.y > point.y))
+                    continue;
+                var x = (pj.x - pi.x) * (point.y - pi.y) / (pj.y - pi.y) + pi.x;
+                if (point.x < x)
+                    inside = !inside;
+            }
+            return inside;
+        }
+
+        private System.Collections.IEnumerator AnimateIntroPanel(RectTransform target, Vector2 startOffset, float delay, float duration)
+        {
+            if (target == null) yield break;
+            var group = EnsureCanvasGroup(target.gameObject);
+            var end = target.anchoredPosition;
+            var start = end + startOffset;
+            target.anchoredPosition = start;
+            group.alpha = 0f;
+            group.blocksRaycasts = false;
+
+            if (delay > 0f)
+                yield return new WaitForSeconds(delay);
+
+            var elapsed = 0f;
+            while (target != null && elapsed < duration)
+            {
+                elapsed += Time.deltaTime;
+                var t = Mathf.Clamp01(elapsed / duration);
+                var eased = Mathf.SmoothStep(0f, 1f, t);
+                target.anchoredPosition = Vector2.LerpUnclamped(start, end, eased);
+                group.alpha = eased;
+                yield return null;
+            }
+
+            if (target == null) yield break;
+            target.anchoredPosition = end;
+            group.alpha = 1f;
+            group.blocksRaycasts = true;
+        }
+
+        private System.Collections.IEnumerator AnimateModeTileAppear(RectTransform target, float delay)
+        {
+            if (target == null) yield break;
+            var group = EnsureCanvasGroup(target.gameObject);
+            group.alpha = 0f;
+            group.blocksRaycasts = false;
+            target.localScale = new Vector3(1.08f, 1.08f, 1f);
+
+            if (delay > 0f)
+                yield return new WaitForSeconds(delay);
+
+            const float duration = 0.24f;
+            var elapsed = 0f;
+            while (target != null && elapsed < duration)
+            {
+                elapsed += Time.deltaTime;
+                var t = Mathf.Clamp01(elapsed / duration);
+                var eased = Mathf.SmoothStep(0f, 1f, t);
+                var flicker = t < 0.82f ? 0.08f * Mathf.Sin(Time.time * 85f + delay * 31f) : 0f;
+                group.alpha = Mathf.Clamp01(eased + flicker);
+                var scale = Mathf.Lerp(1.08f, 1f, eased);
+                target.localScale = new Vector3(scale, scale, 1f);
+                yield return null;
+            }
+
+            if (target == null) yield break;
+            group.alpha = 1f;
+            group.blocksRaycasts = true;
+            target.localScale = Vector3.one;
+        }
+
+        private CanvasGroup EnsureCanvasGroup(GameObject target)
+        {
+            var group = target.GetComponent<CanvasGroup>();
+            return group != null ? group : target.AddComponent<CanvasGroup>();
+        }
+
+        private void DrawDebugChromeToggle(RectTransform root)
+        {
+            var label = _modeDebugHideChrome ? "SHOW UI" : "GRID ONLY";
+            var button = Button(root, label, new Vector2(0.16f, 0.955f), new Vector2(210, 54), WithAlpha(ShogiBeyondTheme.Ink, 0.72f), () =>
+            {
+                _modeDebugHideChrome = !_modeDebugHideChrome;
+                _modeMenuOpen = false;
+                _skipNextModeIntro = true;
+                ShowMode();
+            });
+            var text = button.GetComponentInChildren<Text>();
+            text.color = ShogiBeyondTheme.RetroCream;
+            text.fontSize = 22;
+            text.fontStyle = FontStyle.Bold;
+        }
+
+        private void DrawAstroBackground(RectTransform root)
+        {
+            for (var i = 0; i < 44; i++)
+            {
+                var y = 0.03f + i * 0.022f;
+                AstroBlock(root, new Vector2(0.5f, y), new Vector2(1080, 2), WithAlpha(ShogiBeyondTheme.PanelBlue, i % 3 == 0 ? 0.23f : 0.12f), 0f, 0);
+            }
+
+            DrawDotField(root, new Vector2(0.5f, 0.64f), new Vector2(980, 1080), WithAlpha(ShogiBeyondTheme.RetroCream, 0.24f));
+            DrawOrbitCluster(root, new Vector2(0.2f, 0.88f), 360f, 6, WithAlpha(ShogiBeyondTheme.RetroCream, 0.19f));
+            DrawOrbitCluster(root, new Vector2(0.82f, 0.72f), 330f, 4, WithAlpha(ShogiBeyondTheme.PanelBlue, 0.62f));
+            DrawOrbitCluster(root, new Vector2(0.18f, 0.24f), 240f, 4, WithAlpha(ShogiBeyondTheme.RetroCream, 0.16f));
+            AstroCircle(root, new Vector2(0.18f, 0.825f), new Vector2(76, 76), WithAlpha(ShogiBeyondTheme.AlertRed, 0.62f));
+            AstroCircle(root, new Vector2(0.78f, 0.55f), new Vector2(34, 34), WithAlpha(ShogiBeyondTheme.Coral, 0.65f));
+            AstroCircle(root, new Vector2(0.24f, 0.71f), new Vector2(42, 42), WithAlpha(ShogiBeyondTheme.Mint, 0.45f));
+        }
+
+        private void DrawRetroFutureGridBackground(RectTransform root)
+        {
+            var green = new Color32(14, 255, 101, 255);
+            DrawFlatGridBackground(root, green);
+        }
+
+        private void DrawFlatGridBackground(RectTransform root, Color color)
+        {
+            const int verticalCount = 18;
+            const int horizontalCount = 36;
+            for (var i = 0; i <= verticalCount; i++)
+            {
+                var x = i / (float)verticalCount;
+                DrawGridLine(root, new Vector2(x, 0f), new Vector2(x, 1f), color, 0.46f, 2.2f);
+            }
+
+            for (var i = 0; i <= horizontalCount; i++)
+            {
+                var y = i / (float)horizontalCount;
+                DrawGridLine(root, new Vector2(0f, y), new Vector2(1f, y), color, 0.38f, 2f);
+            }
+        }
+
+        private void DrawGridLine(RectTransform root, Vector2 a, Vector2 b, Color color, float alpha)
+        {
+            DrawGridLine(root, a, b, color, alpha, 3f);
+        }
+
+        private void DrawGridLine(RectTransform root, Vector2 a, Vector2 b, Color color, float alpha, float thickness)
+        {
+            var center = (a + b) * 0.5f;
+            var rootSize = root.rect.size;
+            var width = Mathf.Max(rootSize.x, 1f);
+            var height = Mathf.Max(rootSize.y, 1f);
+            var delta = new Vector2((b.x - a.x) * width, (b.y - a.y) * height);
+            var length = delta.magnitude;
+            var angle = -Mathf.Atan2(delta.x, delta.y) * Mathf.Rad2Deg;
+            AstroBlock(root, center, new Vector2(thickness, length), WithAlpha(color, alpha), angle, 0);
+            AstroBlock(root, center, new Vector2(thickness + 6f, length), WithAlpha(color, alpha * 0.12f), angle, 0);
+        }
+
+        private void ModeButton(Transform root, string label, Vector2 position, Color accent, bool animate, float delay, Action action)
+        {
+            var holder = new GameObject(label + "Tile").AddComponent<RectTransform>();
+            holder.SetParent(root, false);
+            holder.anchorMin = holder.anchorMax = new Vector2(0.5f, 0.5f);
+            holder.sizeDelta = new Vector2(430, 270);
+            holder.anchoredPosition = position;
+
+            var b = AstroModeTile(holder, label, Vector2.zero, new Vector2(390, 230), accent, action);
+            b.GetComponentInChildren<Text>().fontSize = 24;
+            if (animate) StartCoroutine(AnimateModeTileAppear(holder, delay));
+        }
+
+        private void DrawHamburger(RectTransform root, Vector2 anchor)
+        {
+            var button = Button(root, "", anchor, new Vector2(90, 72), WithAlpha(ShogiBeyondTheme.DeepNavy, 0.01f), () =>
+            {
+                _modeMenuOpen = !_modeMenuOpen;
+                _skipNextModeIntro = true;
+                ShowMode();
+            });
+            button.GetComponent<Image>().raycastTarget = true;
+            for (var i = 0; i < 3; i++)
+                AstroBlock(root, anchor + new Vector2(0f, 0.012f - i * 0.012f), new Vector2(54, 8), ShogiBeyondTheme.RetroCream, 0f, 4);
+        }
+
+        private void DrawModeMenu(RectTransform root)
+        {
+            var modal = new GameObject("ModeMenu").AddComponent<RectTransform>();
+            modal.SetParent(root, false);
+            modal.anchorMin = modal.anchorMax = new Vector2(0.78f, 0.69f);
+            modal.sizeDelta = new Vector2(300, 360);
+            modal.anchoredPosition = Vector2.zero;
+
+            UiBlock(modal, new Vector2(8, -8), new Vector2(312, 372), ShogiBeyondTheme.Ink, 18);
+            UiBlock(modal, Vector2.zero, new Vector2(306, 366), ShogiBeyondTheme.RetroCream, 18);
+
+            DrawMenuItem(modal, "USER NAME", new Vector2(0, 108), ShowName);
+            DrawMenuItem(modal, "COST EDIT", new Vector2(0, 42), ShowCost);
+            DrawMenuItem(modal, "STATS", new Vector2(0, -24), ShowStats);
+            DrawMenuItem(modal, "TITLE", new Vector2(0, -108), ShowTitle);
+        }
+
+        private void DrawMenuItem(Transform root, string label, Vector2 position, Action action)
+        {
+            UiBlock(root, position, new Vector2(256, 62), ShogiBeyondTheme.RetroCream, 12);
+            UiBlock(root, position, new Vector2(234, 44), ShogiBeyondTheme.SpaceNavy, 8);
+            var button = LocalButton(root, label, position, new Vector2(230, 62), WithAlpha(ShogiBeyondTheme.SpaceNavy, 0.01f), () =>
+            {
+                _modeMenuOpen = false;
+                action();
+            });
+            var image = button.GetComponent<Image>();
+            image.raycastTarget = true;
+            var text = button.GetComponentInChildren<Text>();
+            text.color = ShogiBeyondTheme.RetroCream;
+            text.fontStyle = FontStyle.Bold;
+            text.fontSize = 23;
+        }
+
+        private void ShowStats()
+        {
+            var root = Panel("Stats", ShogiBeyondTheme.SpaceNavy);
+            DrawAstroBackground(root);
+            DrawModeFrame(root, new Vector2(0.5f, 0.55f), new Vector2(940, 900));
+            var title = Text(root, "STATS", 56, new Vector2(0.5f, 0.76f), new Vector2(760, 90), ShogiBeyondTheme.RetroCream);
+            title.fontStyle = FontStyle.Bold;
+            Text(root, StatsText(), 28, new Vector2(0.5f, 0.55f), new Vector2(820, 360), ShogiBeyondTheme.RetroCream);
+            AstroButton(root, "BACK", new Vector2(0.5f, 0.26f), new Vector2(360, 76), ShogiBeyondTheme.PanelBlue, ShogiBeyondTheme.RetroCream, ShowMode);
+        }
+
+        private RectTransform DrawModeFrameLocal(RectTransform root, Vector2 anchor, Vector2 size)
+        {
+            var frame = new GameObject("ModeFrame").AddComponent<RectTransform>();
+            frame.SetParent(root, false);
+            frame.anchorMin = frame.anchorMax = anchor;
+            frame.sizeDelta = size;
+            frame.anchoredPosition = Vector2.zero;
+
+            UiBlock(frame, new Vector2(8, -8), size + new Vector2(20, 20), ShogiBeyondTheme.Ink, 16);
+            UiBlock(frame, Vector2.zero, size + new Vector2(26, 26), ShogiBeyondTheme.RetroCream, 16);
+            UiBlock(frame, Vector2.zero, size, new Color32(5, 9, 27, 255), 12);
+            UiBlock(frame, new Vector2(0, -16), size + new Vector2(26, 26), ShogiBeyondTheme.RetroCream, 16);
+            UiBlock(frame, new Vector2(0, 8), new Vector2(size.x, size.y - 20), new Color32(5, 9, 27, 255), 12);
+            DrawSlidingSignalStripLocal(frame, size);
+            return frame;
+        }
+
+        private void DrawSlidingSignalStripLocal(RectTransform frame, Vector2 frameSize)
+        {
+            var holder = new GameObject("SlidingSignalStrip").AddComponent<RectTransform>();
+            holder.SetParent(frame, false);
+            holder.anchorMin = holder.anchorMax = new Vector2(0.5f, 0.5f);
+            var stripWidth = frameSize.x - 100;
+            holder.sizeDelta = new Vector2(stripWidth, 34);
+            holder.anchoredPosition = new Vector2(0, frameSize.y * 0.5f - 50);
+            holder.gameObject.AddComponent<RectMask2D>();
+
+            var content = new GameObject("SlidingSignalContent").AddComponent<RectTransform>();
+            content.SetParent(holder, false);
+            content.anchorMin = content.anchorMax = new Vector2(0.5f, 0.5f);
+            const float patternWidth = 430f;
+            content.sizeDelta = new Vector2(stripWidth + patternWidth * 3f, 34);
+            content.anchoredPosition = Vector2.zero;
+
+            for (var i = -2; i <= 4; i++)
+                DrawSignalSequence(content, i * patternWidth);
+
+            StartCoroutine(AnimateSignalStrip(content, patternWidth));
+        }
+
+        private void DrawModeFrame(RectTransform root, Vector2 anchor, Vector2 size)
+        {
+            AstroBlock(root, anchor + new Vector2(0.008f, -0.004f), size + new Vector2(22, 22), ShogiBeyondTheme.Ink, 0f, 16);
+            AstroBlock(root, anchor, size + new Vector2(20, 20), ShogiBeyondTheme.RetroCream, 0f, 16);
+            var innerAnchor = anchor + new Vector2(0f, 0.01f);
+            AstroBlock(root, innerAnchor, new Vector2(size.x - 30, size.y - 88), new Color32(5, 9, 27, 255), 0f, 12);
+            var bottom = anchor + new Vector2(0f, -size.y / 3840f + 0.018f);
+            AstroBlock(root, bottom, new Vector2(size.x - 34, 42), ShogiBeyondTheme.RetroCream, 0f, 10);
+            AstroBlock(root, bottom + new Vector2(0f, 0.006f), new Vector2(size.x - 54, 16), new Color32(5, 9, 27, 255), 0f, 8);
+
+            DrawSlidingSignalStrip(root, anchor, size);
+        }
+
+        private void DrawSlidingSignalStrip(RectTransform root, Vector2 frameAnchor, Vector2 frameSize)
+        {
+            var holder = new GameObject("SlidingSignalStrip").AddComponent<RectTransform>();
+            holder.SetParent(root, false);
+            holder.anchorMin = holder.anchorMax = new Vector2(frameAnchor.x, frameAnchor.y + frameSize.y / 3840f - 0.07f);
+            var stripWidth = frameSize.x - 120;
+            holder.sizeDelta = new Vector2(stripWidth, 26);
+            holder.anchoredPosition = Vector2.zero;
+            holder.gameObject.AddComponent<RectMask2D>();
+
+            var content = new GameObject("SlidingSignalContent").AddComponent<RectTransform>();
+            content.SetParent(holder, false);
+            content.anchorMin = content.anchorMax = new Vector2(0.5f, 0.5f);
+            content.sizeDelta = new Vector2(stripWidth * 2f, 26);
+            content.anchoredPosition = Vector2.zero;
+
+            DrawSignalSequence(content, -stripWidth * 0.5f);
+            DrawSignalSequence(content, stripWidth * 0.5f);
+            StartCoroutine(AnimateSignalStrip(content, stripWidth));
+        }
+
+        private void DrawSignalSequence(RectTransform root, float startX)
+        {
+            var x = startX + 18f;
+            var y = 0f;
+            UiBlock(root, new Vector2(x, y), new Vector2(82, 16), ShogiBeyondTheme.RetroCream, 8);
+            UiBlock(root, new Vector2(x + 112, y), new Vector2(68, 16), ShogiBeyondTheme.AlertRed, 8);
+            UiBlock(root, new Vector2(x + 194, y), new Vector2(40, 16), ShogiBeyondTheme.Mint, 8);
+            UiBlock(root, new Vector2(x + 274, y), new Vector2(120, 16), ShogiBeyondTheme.RetroCream, 8);
+        }
+
+        private System.Collections.IEnumerator AnimateSignalStrip(RectTransform content, float width)
+        {
+            while (content != null)
+            {
+                var x = Mathf.Repeat(Time.time * 58f, width);
+                content.anchoredPosition = new Vector2(x, 0f);
+                yield return null;
+            }
+        }
+
+        private Button AstroModeTile(Transform root, string label, Vector2 position, Vector2 size, Color fill, Action action)
+        {
+            UiBlock(root, position, size + new Vector2(12, 12), ShogiBeyondTheme.RetroCream, 12);
+            UiBlock(root, position, size + new Vector2(2, 2), ShogiBeyondTheme.DeepNavy, 10);
+            var contentSize = size - new Vector2(22, 22);
+            var button = LocalButton(root, "", position, contentSize, fill, action);
+            var image = button.GetComponent<Image>();
+            image.color = fill;
+            image.sprite = RoundedSprite(8);
+            image.type = Image.Type.Sliced;
+            var mask = button.gameObject.AddComponent<RectMask2D>();
+            mask.padding = Vector4.zero;
+            DrawHorizontalHalftone(button.transform, new Vector2(contentSize.x, contentSize.y * 0.47f), ShogiBeyondTheme.RetroCream);
+
+            var text = Text(button.transform, label, 30, new Vector2(0.5f, 0.16f), new Vector2(contentSize.x - 24, 58), ShogiBeyondTheme.RetroCream);
+            text.fontStyle = FontStyle.Bold;
+            text.raycastTarget = false;
+            return button;
+        }
+
+        private void DrawHorizontalHalftone(Transform root, Vector2 size, Color color)
+        {
+            var yBottom = -42f;
+            for (var i = 0; i < 10; i++)
+            {
+                var p = i / 9f;
+                var alpha = Mathf.Lerp(0.08f, 0.5f, p);
+                var height = Mathf.Lerp(3f, 9f, p);
+                var stripe = UiBlock(root, new Vector2(0f, yBottom + i * 11f), new Vector2(size.x + 2f, height), WithAlpha(color, alpha), 0);
+                stripe.anchorMin = stripe.anchorMax = new Vector2(0.5f, 0.72f);
+            }
+        }
+
+        private Button AstroButton(Transform root, string label, Vector2 anchor, Vector2 size, Color fill, Color accent, Action action)
+        {
+            AstroBlock(root, anchor + new Vector2(0.008f, -0.005f), size + new Vector2(14, 14), ShogiBeyondTheme.Ink, 0f, 12);
+            AstroBlock(root, anchor, size + new Vector2(10, 10), ShogiBeyondTheme.RetroCream, 0f, 12);
+            AstroBlock(root, anchor, size + new Vector2(2, 2), ShogiBeyondTheme.DeepNavy, 0f, 10);
+            var button = Button(root, label, anchor, size - new Vector2(8, 8), fill, action);
+            var image = button.GetComponent<Image>();
+            image.color = fill;
+            image.sprite = RoundedSprite(8);
+            image.type = Image.Type.Sliced;
+            var text = button.GetComponentInChildren<Text>();
+            text.color = ShogiBeyondTheme.RetroCream;
+            text.fontStyle = FontStyle.Bold;
+            text.fontSize = 28;
+            return button;
+        }
+
+        private void DrawAstroPanel(RectTransform root, Vector2 anchor, Vector2 size, Color accent)
+        {
+            AstroBlock(root, anchor + new Vector2(0.008f, -0.004f), size + new Vector2(18, 18), ShogiBeyondTheme.Ink, 0f, 20);
+            AstroBlock(root, anchor, size + new Vector2(12, 12), accent, 0f, 20);
+            AstroBlock(root, anchor, size, ShogiBeyondTheme.SpaceNavy, 0f, 16);
+            AstroBlock(root, anchor, new Vector2(size.x - 36, size.y - 36), WithAlpha(ShogiBeyondTheme.DeepNavy, 0.75f), 0f, 14);
+        }
+
+        private void DrawAstroHeader(RectTransform root, string value, Vector2 anchor, Vector2 size)
+        {
+            DrawAstroLabel(root, value, anchor, size, ShogiBeyondTheme.RetroCream, ShogiBeyondTheme.RetroOrange);
+            var shadow = Text(root, value, 40, anchor + new Vector2(0.005f, -0.004f), size, ShogiBeyondTheme.Ink);
+            shadow.fontStyle = FontStyle.Bold;
+            var text = Text(root, value, 40, anchor, size, ShogiBeyondTheme.RetroCream);
+            text.fontStyle = FontStyle.Bold;
+        }
+
+        private void DrawAstroLabel(RectTransform root, string value, Vector2 anchor, Vector2 size, Color textColor, Color dotColor)
+        {
+            AstroBlock(root, anchor + new Vector2(0.006f, -0.004f), size + new Vector2(12, 12), ShogiBeyondTheme.Ink, 0f, 16);
+            AstroBlock(root, anchor, size + new Vector2(8, 8), ShogiBeyondTheme.RetroCream, 0f, 16);
+            AstroBlock(root, anchor, size, ShogiBeyondTheme.SpaceNavy, 0f, 14);
+            AstroDot(root, anchor + new Vector2(-size.x / 2160f + 0.052f, 0f), new Vector2(16, 16), dotColor);
+            AstroDot(root, anchor + new Vector2(size.x / 2160f - 0.052f, 0f), new Vector2(16, 16), dotColor);
+            var text = Text(root, value, 25, anchor, new Vector2(size.x - 58, size.y - 10), textColor);
+            text.alignment = TextAnchor.MiddleCenter;
+            text.fontStyle = FontStyle.Bold;
+        }
+
+        private void DrawSignalPills(RectTransform root, Vector2 anchor)
+        {
+            AstroBlock(root, anchor + new Vector2(-0.07f, 0f), new Vector2(82, 16), ShogiBeyondTheme.AlertRed, 0f, 8);
+            AstroBlock(root, anchor, new Vector2(58, 16), ShogiBeyondTheme.Mint, 0f, 8);
+            AstroBlock(root, anchor + new Vector2(0.062f, 0f), new Vector2(64, 16), ShogiBeyondTheme.RetroCream, 0f, 8);
+        }
+
+        private void DrawTinyCornerMarks(RectTransform root, Vector2 anchor, Vector2 size)
+        {
+            var left = size.x / 2160f;
+            var top = size.y / 3840f;
+            var points = new[]
+            {
+                anchor + new Vector2(-left, top),
+                anchor + new Vector2(left, top),
+                anchor + new Vector2(-left, -top),
+                anchor + new Vector2(left, -top)
+            };
+            foreach (var p in points)
+            {
+                AstroBlock(root, p, new Vector2(30, 8), WithAlpha(ShogiBeyondTheme.RetroCream, 0.75f), 0f, 4);
+                AstroBlock(root, p, new Vector2(8, 30), WithAlpha(ShogiBeyondTheme.RetroCream, 0.75f), 0f, 4);
+            }
+        }
+
+        private void DrawDotField(Transform root, Vector2 anchor, Vector2 size, Color color)
+        {
+            for (var y = 0; y < 8; y++)
+                for (var x = 0; x < 15; x++)
+                {
+                    if ((x + y) % 2 == 1) continue;
+                    var px = anchor.x + (x - 7f) * (size.x / 14f) / 1080f;
+                    var py = anchor.y + (y - 3.5f) * (size.y / 7f) / 1920f;
+                    AstroBlock(root, new Vector2(px, py), new Vector2(5, 5), color, 0f, 2);
+                }
+        }
+
+        private void DrawOrbitCluster(Transform root, Vector2 anchor, float diameter, int rings, Color color)
+        {
+            for (var i = 0; i < rings; i++)
+            {
+                var size = diameter - i * 52f;
+                if (size <= 16f) break;
+                var ring = AstroCircle(root, anchor, new Vector2(size, size), color);
+                ring.localRotation = Quaternion.Euler(0f, 0f, i % 2 == 0 ? 18f : -22f);
+            }
+
+            AstroLine(root, anchor, new Vector2(diameter * 0.95f, 2), color, 23f);
+            AstroLine(root, anchor, new Vector2(diameter * 0.72f, 2), color, -19f);
+        }
+
+        private RectTransform AstroCircle(Transform root, Vector2 anchor, Vector2 size, Color color)
+        {
+            var rt = AstroBlock(root, anchor, size, color, 0f, 0);
+            var image = rt.GetComponent<Image>();
+            image.sprite = CircleSprite();
+            image.type = Image.Type.Simple;
+            return rt;
+        }
+
+        private RectTransform AstroDot(Transform root, Vector2 anchor, Vector2 size, Color color)
+        {
+            var rt = AstroBlock(root, anchor, size, color, 0f, 0);
+            var image = rt.GetComponent<Image>();
+            image.sprite = FilledCircleSprite();
+            image.type = Image.Type.Simple;
+            return rt;
+        }
+
+        private RectTransform AstroLine(Transform root, Vector2 anchor, Vector2 size, Color color, float angle)
+        {
+            return AstroBlock(root, anchor, size, color, angle, 0);
+        }
+
+        private RectTransform UiBlock(Transform root, Vector2 position, Vector2 size, Color color, int radius)
+        {
+            var go = new GameObject("UiBlock");
+            go.transform.SetParent(root, false);
+            var image = go.AddComponent<Image>();
+            image.color = color;
+            image.raycastTarget = false;
+            if (radius > 0)
+            {
+                image.sprite = RoundedSprite(radius);
+                image.type = Image.Type.Sliced;
+            }
+            var rt = go.GetComponent<RectTransform>();
+            rt.anchorMin = rt.anchorMax = new Vector2(0.5f, 0.5f);
+            rt.sizeDelta = size;
+            rt.anchoredPosition = position;
+            return rt;
+        }
+
+        private RectTransform AstroBlock(Transform root, Vector2 anchor, Vector2 size, Color color, float angle, int radius)
+        {
+            var go = new GameObject("AstroBlock");
+            go.transform.SetParent(root, false);
+            var image = go.AddComponent<Image>();
+            image.color = color;
+            image.raycastTarget = false;
+            if (radius > 0)
+            {
+                image.sprite = RoundedSprite(radius);
+                image.type = Image.Type.Sliced;
+            }
+            var rt = go.GetComponent<RectTransform>();
+            rt.anchorMin = rt.anchorMax = anchor;
+            rt.sizeDelta = size;
+            rt.anchoredPosition = Vector2.zero;
+            rt.localRotation = Quaternion.Euler(0f, 0f, angle);
+            return rt;
+        }
+
+        private static readonly Dictionary<int, Sprite> RoundedSprites = new Dictionary<int, Sprite>();
+        private static Sprite _circle;
+        private static Sprite _filledCircle;
+
+        private static Sprite RoundedSprite(int radius)
+        {
+            if (RoundedSprites.TryGetValue(radius, out var cached)) return cached;
+
+            var texture = new Texture2D(64, 64, TextureFormat.RGBA32, false);
+            texture.wrapMode = TextureWrapMode.Clamp;
+            var r = Mathf.Clamp(radius, 1, 28);
+            for (var y = 0; y < 64; y++)
+                for (var x = 0; x < 64; x++)
+                {
+                    var dx = x < r ? r - x : x >= 64 - r ? x - (64 - r - 1) : 0;
+                    var dy = y < r ? r - y : y >= 64 - r ? y - (64 - r - 1) : 0;
+                    var alpha = dx * dx + dy * dy <= r * r ? 255 : 0;
+                    texture.SetPixel(x, y, new Color32(255, 255, 255, (byte)alpha));
+                }
+            texture.Apply();
+            var sprite = Sprite.Create(texture, new Rect(0, 0, 64, 64), new Vector2(0.5f, 0.5f), 100f, 0, SpriteMeshType.FullRect, new Vector4(radius, radius, radius, radius));
+            RoundedSprites[radius] = sprite;
+            return sprite;
+        }
+
+        private static Sprite CircleSprite()
+        {
+            if (_circle != null) return _circle;
+            var texture = new Texture2D(96, 96, TextureFormat.RGBA32, false);
+            texture.wrapMode = TextureWrapMode.Clamp;
+            var center = new Vector2(47.5f, 47.5f);
+            for (var y = 0; y < 96; y++)
+                for (var x = 0; x < 96; x++)
+                {
+                    var d = Vector2.Distance(new Vector2(x, y), center);
+                    var alpha = d <= 47f && d >= 43f ? 255 : 0;
+                    texture.SetPixel(x, y, new Color32(255, 255, 255, (byte)alpha));
+                }
+            texture.Apply();
+            _circle = Sprite.Create(texture, new Rect(0, 0, 96, 96), new Vector2(0.5f, 0.5f), 100f);
+            return _circle;
+        }
+
+        private static Sprite FilledCircleSprite()
+        {
+            if (_filledCircle != null) return _filledCircle;
+            var texture = new Texture2D(64, 64, TextureFormat.RGBA32, false);
+            texture.wrapMode = TextureWrapMode.Clamp;
+            var center = new Vector2(31.5f, 31.5f);
+            for (var y = 0; y < 64; y++)
+                for (var x = 0; x < 64; x++)
+                {
+                    var d = Vector2.Distance(new Vector2(x, y), center);
+                    texture.SetPixel(x, y, new Color32(255, 255, 255, (byte)(d <= 30f ? 255 : 0)));
+                }
+            texture.Apply();
+            _filledCircle = Sprite.Create(texture, new Rect(0, 0, 64, 64), new Vector2(0.5f, 0.5f), 100f);
+            return _filledCircle;
+        }
+
+        private static Color WithAlpha(Color color, float alpha)
+        {
+            color.a = alpha;
+            return color;
         }
 
         private void ShowGacha()
         {
             _selectedMode = GameMode.Gacha;
             var preview = ShogiState.CreateGacha(_gachaWeights);
-            var root = Panel("Gacha", Color.black);
-            Text(root, "GACHA RESULT", 58, new Vector2(0.5f, 0.9f), new Vector2(820, 88), Color.white);
+            var root = Panel("Gacha", ShogiBeyondTheme.SpaceNavy);
+            DrawAstroBackground(root);
+            DrawAstroPanel(root, new Vector2(0.5f, 0.57f), new Vector2(960, 1120), ShogiBeyondTheme.RetroCream);
+            DrawAstroHeader(root, "GACHA RESULT", new Vector2(0.5f, 0.9f), new Vector2(760, 88));
             DrawMiniBoard(root, preview, new Vector2(0.5f, 0.56f), 760);
-            Button(root, "Reroll", new Vector2(0.33f, 0.16f), new Vector2(300, 78), Color.white, ShowGacha);
-            Button(root, "Start", new Vector2(0.67f, 0.16f), new Vector2(300, 78), Lime(), () =>
+            AstroButton(root, "REROLL", new Vector2(0.32f, 0.16f), new Vector2(300, 78), ShogiBeyondTheme.PanelBlue, ShogiBeyondTheme.Mint, ShowGacha);
+            AstroButton(root, "START", new Vector2(0.68f, 0.16f), new Vector2(300, 78), ShogiBeyondTheme.AlertRed, ShogiBeyondTheme.RetroCream, () =>
             {
-                _game = preview;
-                ShowGame();
+                StartCoroutine(StartOnlineMode(GameMode.Gacha, preview));
             });
             Back(root);
         }
@@ -722,22 +1584,23 @@ namespace ShogiBeyond
         private void ShowCost()
         {
             _selectedMode = GameMode.Cost;
-            var root = Panel("Cost", Color.black);
-            Text(root, "COST SETUP", 54, new Vector2(0.5f, 0.91f), new Vector2(820, 80), Color.white);
+            var root = Panel("Cost", ShogiBeyondTheme.SpaceNavy);
+            DrawAstroBackground(root);
+            DrawAstroPanel(root, new Vector2(0.5f, 0.56f), new Vector2(980, 1180), ShogiBeyondTheme.RetroCream);
+            DrawAstroHeader(root, "COST SETUP", new Vector2(0.5f, 0.91f), new Vector2(760, 80));
             var cost = CostTotal();
-            Text(root, "Cost " + cost + " / 39", 34, new Vector2(0.5f, 0.85f), new Vector2(700, 58), cost <= 39 ? Color.white : Color.red);
+            Text(root, "Cost " + cost + " / 39", 32, new Vector2(0.5f, 0.85f), new Vector2(700, 58), cost <= 39 ? ShogiBeyondTheme.RetroCream : ShogiBeyondTheme.Coral);
             DrawCostEditor(root);
-            Button(root, "Clear", new Vector2(0.25f, 0.15f), new Vector2(240, 70), Color.white, () => { Array.Clear(_costSetup, 0, _costSetup.Length); ShowCost(); });
-            Button(root, "Favorite Save", new Vector2(0.5f, 0.15f), new Vector2(280, 70), Color.white, SaveCostFavorite);
-            Button(root, "Start", new Vector2(0.75f, 0.15f), new Vector2(240, 70), cost <= 39 ? Lime() : Color.gray, () =>
+            AstroButton(root, "CLEAR", new Vector2(0.25f, 0.15f), new Vector2(240, 70), ShogiBeyondTheme.PanelBlue, ShogiBeyondTheme.Mint, () => { Array.Clear(_costSetup, 0, _costSetup.Length); ShowCost(); });
+            AstroButton(root, "SAVE", new Vector2(0.5f, 0.15f), new Vector2(260, 70), ShogiBeyondTheme.PanelBlue, ShogiBeyondTheme.Sun, SaveCostFavorite);
+            AstroButton(root, "START", new Vector2(0.75f, 0.15f), new Vector2(240, 70), cost <= 39 ? ShogiBeyondTheme.AlertRed : ShogiBeyondTheme.PanelBlue, ShogiBeyondTheme.RetroCream, () =>
             {
                 if (CostTotal() <= 39)
                 {
-                    _game = ShogiState.CreateCost(_costSetup);
-                    ShowGame();
+                    StartCoroutine(StartOnlineMode(GameMode.Cost, ShogiState.CreateCost(_costSetup)));
                 }
             });
-            Button(root, "Load Favorite", new Vector2(0.5f, 0.09f), new Vector2(420, 56), new Color(0.15f, 0.9f, 1f), LoadCostFavorite);
+            AstroButton(root, "LOAD FAVORITE", new Vector2(0.5f, 0.085f), new Vector2(430, 58), ShogiBeyondTheme.PanelBlue, ShogiBeyondTheme.RetroOrange, LoadCostFavorite);
             Back(root);
         }
 
@@ -829,14 +1692,60 @@ namespace ShogiBeyond
 
         private void ShowOnline()
         {
-            var root = Panel("Online", Color.black);
-            Text(root, "ONLINE LOBBY", 58, new Vector2(0.5f, 0.9f), new Vector2(820, 90), Color.white);
-            Text(root, "Player ID: local-" + Math.Abs(SystemInfo.deviceUniqueIdentifier.GetHashCode()).ToString("X"), 26, new Vector2(0.5f, 0.82f), new Vector2(900, 60), Color.white);
-            Text(root, "Unity build currently uses a local lobby mock. Supabase REST/Realtime can be wired after SDK/API choice.", 25, new Vector2(0.5f, 0.74f), new Vector2(880, 110), new Color(0.65f, 0.9f, 1f));
-            Button(root, "Create Room: Gacha", new Vector2(0.5f, 0.62f), new Vector2(700, 78), Lime(), () => Toast(root, "Room " + RandomCode() + " created."));
-            Button(root, "Random Match", new Vector2(0.5f, 0.53f), new Vector2(700, 78), Lime(), () => Toast(root, "Matched locally. Starting Gacha."));
-            Button(root, "Friend Request Inbox", new Vector2(0.5f, 0.44f), new Vector2(700, 78), Color.white, () => Toast(root, "No incoming requests."));
-            Text(root, StatsText(), 26, new Vector2(0.5f, 0.29f), new Vector2(850, 180), Color.white);
+            if (!_cleanupRequestedThisSession && _supabaseSession != null && !string.IsNullOrEmpty(_supabaseSession.access_token))
+            {
+                _cleanupRequestedThisSession = true;
+                StartCoroutine(SupabaseCleanupOrphanRooms());
+            }
+
+            var root = Panel("Online", ShogiBeyondTheme.SpaceNavy);
+            DrawAstroBackground(root);
+            Text(root, AppBuild, 16, new Vector2(0.5f, 0.955f), new Vector2(850, 36), WithAlpha(ShogiBeyondTheme.RetroCream, 0.8f));
+            DrawAstroPanel(root, new Vector2(0.5f, 0.68f), new Vector2(960, 620), ShogiBeyondTheme.RetroCream);
+            DrawAstroHeader(root, "ONLINE LOBBY", new Vector2(0.5f, 0.86f), new Vector2(780, 86));
+            var playerId = _supabaseSession == null ? "not signed in" : _supabaseSession.user.id;
+            Text(root, "Player ID: " + playerId, 20, new Vector2(0.5f, 0.8f), new Vector2(900, 52), ShogiBeyondTheme.RetroCream);
+            Text(root, _supabaseStatus, 22, new Vector2(0.5f, 0.742f), new Vector2(860, 92), WithAlpha(ShogiBeyondTheme.Mint, 0.95f));
+            AstroButton(root, "1. ANONYMOUS LOGIN", new Vector2(0.5f, 0.655f), new Vector2(740, 68), ShogiBeyondTheme.AlertRed, ShogiBeyondTheme.RetroCream, () => StartCoroutine(SupabaseAnonymousLogin()));
+            AstroButton(root, "2. CREATE TEST MATCH", new Vector2(0.5f, 0.575f), new Vector2(740, 68), ShogiBeyondTheme.PanelBlue, ShogiBeyondTheme.Sun, () => StartCoroutine(SupabaseCreateTestMatch()));
+            AstroButton(root, "3. SUBMIT FIRST MOVE", new Vector2(0.5f, 0.495f), new Vector2(740, 68), ShogiBeyondTheme.PanelBlue, ShogiBeyondTheme.Mint, () => StartCoroutine(SupabaseSubmitFirstMove()));
+
+            DrawAstroPanel(root, new Vector2(0.5f, 0.302f), new Vector2(960, 430), ShogiBeyondTheme.Mint);
+            DrawAstroLabel(root, "ROOM CODE", new Vector2(0.32f, 0.392f), new Vector2(390, 58), ShogiBeyondTheme.RetroCream, ShogiBeyondTheme.RetroOrange);
+            var roomCodeInput = Input(root, _lastRoomCode, new Vector2(0.34f, 0.335f), new Vector2(380, 58));
+            AstroButton(root, "JOIN", new Vector2(0.72f, 0.335f), new Vector2(300, 58), ShogiBeyondTheme.AlertRed, ShogiBeyondTheme.RetroCream, () =>
+            {
+                _lastRoomCode = NormalizeName(roomCodeInput.text).ToUpperInvariant();
+                StartCoroutine(SupabaseJoinRoomByCode(_lastRoomCode));
+            });
+            AstroButton(root, "RANDOM NORMAL", new Vector2(0.31f, 0.255f), new Vector2(390, 56), ShogiBeyondTheme.PanelBlue, ShogiBeyondTheme.Mint, () => StartCoroutine(SupabaseRandomMatch(GameMode.Normal)));
+            AstroButton(root, "RANDOM MERGE", new Vector2(0.69f, 0.255f), new Vector2(390, 56), ShogiBeyondTheme.PanelBlue, ShogiBeyondTheme.Coral, () => StartCoroutine(SupabaseRandomMatch(GameMode.Merge)));
+            AstroButton(root, "RANDOM GACHA", new Vector2(0.31f, 0.185f), new Vector2(390, 56), ShogiBeyondTheme.PanelBlue, ShogiBeyondTheme.HotPink, () => StartCoroutine(SupabaseRandomMatch(GameMode.Gacha)));
+            AstroButton(root, "RANDOM COST", new Vector2(0.69f, 0.185f), new Vector2(390, 56), ShogiBeyondTheme.PanelBlue, ShogiBeyondTheme.Sun, () => StartCoroutine(SupabaseRandomMatch(GameMode.Cost)));
+
+            var inviteInput = Input(root, _invitePlayerId, new Vector2(0.38f, 0.09f), new Vector2(500, 52));
+            AstroButton(root, "INVITE", new Vector2(0.72f, 0.09f), new Vector2(180, 52), ShogiBeyondTheme.PanelBlue, ShogiBeyondTheme.RetroOrange, () =>
+            {
+                _invitePlayerId = NormalizeName(inviteInput.text);
+                StartCoroutine(SupabaseInvitePlayer(_invitePlayerId));
+            });
+            AstroButton(root, "INBOX", new Vector2(0.89f, 0.09f), new Vector2(150, 52), ShogiBeyondTheme.PanelBlue, ShogiBeyondTheme.RetroCream, () => StartCoroutine(SupabaseLoadInviteInbox()));
+            Back(root);
+        }
+
+        private void ShowWaitingRoom()
+        {
+            var root = Panel("WaitingRoom", ShogiBeyondTheme.SpaceNavy);
+            DrawAstroBackground(root);
+            Text(root, AppBuild, 16, new Vector2(0.5f, 0.955f), new Vector2(850, 36), WithAlpha(ShogiBeyondTheme.RetroCream, 0.8f));
+            DrawAstroPanel(root, new Vector2(0.5f, 0.56f), new Vector2(960, 820), ShogiBeyondTheme.RetroCream);
+            DrawOrbitCluster(root, new Vector2(0.5f, 0.62f), 400f, 6, WithAlpha(ShogiBeyondTheme.RetroCream, 0.22f));
+            DrawAstroHeader(root, "WAITING ROOM", new Vector2(0.5f, 0.79f), new Vector2(760, 86));
+            DrawAstroLabel(root, "ROOM CODE", new Vector2(0.5f, 0.665f), new Vector2(560, 62), ShogiBeyondTheme.RetroCream, ShogiBeyondTheme.RetroOrange);
+            Text(root, string.IsNullOrEmpty(_lastRoomCode) ? "------" : _lastRoomCode, 82, new Vector2(0.5f, 0.58f), new Vector2(760, 120), ShogiBeyondTheme.RetroCream).fontStyle = FontStyle.Bold;
+            Text(root, _supabaseStatus, 23, new Vector2(0.5f, 0.46f), new Vector2(880, 130), WithAlpha(ShogiBeyondTheme.Mint, 0.95f));
+            AstroButton(root, "REFRESH", new Vector2(0.5f, 0.34f), new Vector2(420, 70), ShogiBeyondTheme.PanelBlue, ShogiBeyondTheme.Mint, () => StartCoroutine(SupabaseRefreshWaitingMatch()));
+            AstroButton(root, "CANCEL", new Vector2(0.5f, 0.245f), new Vector2(420, 70), ShogiBeyondTheme.AlertRed, ShogiBeyondTheme.RetroCream, () => StartCoroutine(SupabaseCancelWaitingRoom()));
             Back(root);
         }
 
@@ -846,12 +1755,1243 @@ namespace ShogiBeyond
             return new string(Enumerable.Range(0, 6).Select(_ => chars[UnityEngine.Random.Range(0, chars.Length)]).ToArray());
         }
 
+        private SupabaseConfig LoadSupabaseConfig()
+        {
+            var asset = Resources.Load<TextAsset>("SupabaseConfig");
+            if (asset == null)
+                return new SupabaseConfig();
+            return JsonUtility.FromJson<SupabaseConfig>(asset.text);
+        }
+
+        private System.Collections.IEnumerator SupabaseAnonymousLogin()
+        {
+            if (!HasSupabaseConfig())
+            {
+                _supabaseStatus = "SupabaseConfig.json is missing projectUrl or anonPublicKey.";
+                ShowOnline();
+                yield break;
+            }
+
+            _supabaseStatus = "Signing in anonymously...";
+            ShowOnline();
+
+            var url = TrimSlash(_supabaseConfig.projectUrl) + "/auth/v1/signup";
+            using (var request = JsonRequest(url, "POST", "{}", null))
+            {
+                yield return request.SendWebRequest();
+                if (!IsSuccess(request))
+                {
+                    _supabaseStatus = "Anonymous login failed: " + ResponseSummary(request);
+                    ShowOnline();
+                    yield break;
+                }
+
+                _supabaseSession = JsonUtility.FromJson<SupabaseSession>(request.downloadHandler.text);
+                if (_supabaseSession == null || string.IsNullOrEmpty(_supabaseSession.access_token) || _supabaseSession.user == null)
+                {
+                    _supabaseStatus = "Anonymous login response was missing token/user.";
+                    ShowOnline();
+                    yield break;
+                }
+
+                _supabaseStatus = "Signed in. User: " + _supabaseSession.user.id;
+                ShowOnline();
+            }
+        }
+
+        private System.Collections.IEnumerator SupabaseEnsureSignedIn()
+        {
+            if (_supabaseSession != null && !string.IsNullOrEmpty(_supabaseSession.access_token))
+                yield break;
+
+            if (!HasSupabaseConfig())
+            {
+                _supabaseStatus = "SupabaseConfig.json is missing projectUrl or anonPublicKey.";
+                yield break;
+            }
+
+            var url = TrimSlash(_supabaseConfig.projectUrl) + "/auth/v1/signup";
+            using (var request = JsonRequest(url, "POST", "{}", null))
+            {
+                yield return request.SendWebRequest();
+                if (!IsSuccess(request))
+                {
+                    _supabaseStatus = "Anonymous login failed: " + ResponseSummary(request);
+                    yield break;
+                }
+
+                _supabaseSession = JsonUtility.FromJson<SupabaseSession>(request.downloadHandler.text);
+                if (_supabaseSession == null || string.IsNullOrEmpty(_supabaseSession.access_token) || _supabaseSession.user == null)
+                    _supabaseStatus = "Anonymous login response was missing token/user.";
+                else
+                    _supabaseStatus = "Signed in. User: " + _supabaseSession.user.id;
+            }
+        }
+
+        private System.Collections.IEnumerator SupabaseSaveProfileThenShowMode()
+        {
+            _supabaseStatus = "Saving profile...";
+            ShowMode();
+            yield return SupabaseEnsureSignedIn();
+
+            if (_supabaseSession != null && !string.IsNullOrEmpty(_supabaseSession.access_token))
+                yield return SupabaseUpsertProfile();
+
+            ShowMode();
+        }
+
+        private System.Collections.IEnumerator SupabaseUpsertProfile()
+        {
+            var now = DateTime.UtcNow.ToString("o");
+            var json = "{"
+                + JsonPair("id", _supabaseSession.user.id) + ","
+                + JsonPair("display_name", _playerName) + ","
+                + JsonPair("updated_at", now)
+                + "}";
+
+            using (var request = JsonRequest(RestUrl("profiles"), "POST", json, _supabaseSession.access_token))
+            {
+                request.SetRequestHeader("Prefer", "resolution=merge-duplicates,return=minimal");
+                yield return request.SendWebRequest();
+                _supabaseStatus = IsSuccess(request)
+                    ? "Profile saved to Supabase. User: " + _supabaseSession.user.id
+                    : "Profile save failed: " + ResponseSummary(request);
+            }
+        }
+
+        private System.Collections.IEnumerator SupabaseCreateTestMatch()
+        {
+            if (!EnsureSignedIn()) yield break;
+            yield return SupabaseCreateOnlineMatch(GameMode.Normal);
+            ShowOnline();
+        }
+
+        private System.Collections.IEnumerator SupabaseCreateOnlineMatch(GameMode mode, string status = "started", ShogiState initialState = null)
+        {
+            _supabaseStatus = "Creating room...";
+
+            var roomId = Guid.NewGuid().ToString();
+            var matchId = Guid.NewGuid().ToString();
+            var now = DateTime.UtcNow.ToString("o");
+            var code = RandomCode();
+            var modeName = ModeName(mode);
+            var roomJson = "{"
+                + JsonPair("id", roomId) + ","
+                + JsonPair("code", code) + ","
+                + JsonPair("mode", modeName) + ","
+                + JsonPair("status", status) + ","
+                + JsonPair("host_player_id", _supabaseSession.user.id) + ","
+                + JsonPair("created_at", now) + ","
+                + JsonPair("updated_at", now)
+                + "}";
+
+            using (var roomRequest = JsonRequest(RestUrl("rooms"), "POST", roomJson, _supabaseSession.access_token))
+            {
+                roomRequest.SetRequestHeader("Prefer", "return=minimal");
+                yield return roomRequest.SendWebRequest();
+                if (!IsSuccess(roomRequest))
+                {
+                    _supabaseStatus = "Create room failed: " + ResponseSummary(roomRequest);
+                    yield break;
+                }
+            }
+
+            _supabaseStatus = "Creating match...";
+
+            var initialStateJson = InitialServerStateJson(mode, initialState);
+            var matchJson = "{"
+                + JsonPair("id", matchId) + ","
+                + JsonPair("room_id", roomId) + ","
+                + JsonPair("mode", modeName) + ","
+                + JsonPair("status", status) + ","
+                + JsonPair("current_turn", "sente") + ","
+                + "\"move_number\":0,"
+                + "\"initial_state\":" + initialStateJson + ","
+                + "\"authoritative_state\":" + initialStateJson + ","
+                + "\"winner\":null,"
+                + "\"result_reason\":null,"
+                + JsonPair("created_at", now) + ","
+                + JsonPair("updated_at", now) + ","
+                + "\"completed_at\":null"
+                + "}";
+
+            using (var matchRequest = JsonRequest(RestUrl("matches"), "POST", matchJson, _supabaseSession.access_token))
+            {
+                matchRequest.SetRequestHeader("Prefer", "return=minimal");
+                yield return matchRequest.SendWebRequest();
+                if (!IsSuccess(matchRequest))
+                {
+                    _supabaseStatus = "Create match failed: " + ResponseSummary(matchRequest);
+                    yield break;
+                }
+            }
+
+            var playerJson = "{"
+                + JsonPair("match_id", matchId) + ","
+                + JsonPair("player_id", _supabaseSession.user.id) + ","
+                + JsonPair("seat", "sente") + ","
+                + JsonPair("joined_at", now)
+                + "}";
+
+            using (var playerRequest = JsonRequest(RestUrl("match_players"), "POST", playerJson, _supabaseSession.access_token))
+            {
+                playerRequest.SetRequestHeader("Prefer", "return=minimal");
+                yield return playerRequest.SendWebRequest();
+                if (!IsSuccess(playerRequest))
+                {
+                    _supabaseStatus = "Create match player failed: " + ResponseSummary(playerRequest);
+                    yield break;
+                }
+            }
+
+            _supabaseLastMatchId = matchId;
+            _supabaseLastRoomId = roomId;
+            _supabaseMoveNumber = 0;
+            _lastRoomCode = code;
+            _supabaseStatus = "Created " + modeName + " room. Code: " + code + "\nMatch: " + matchId;
+        }
+
+        private System.Collections.IEnumerator StartOnlineMode(GameMode mode, ShogiState initialState = null)
+        {
+            _supabaseStatus = "Preparing online " + ModeName(mode) + "...";
+            ShowMode();
+
+            yield return SupabaseEnsureSignedIn();
+            if (_supabaseSession == null || string.IsNullOrEmpty(_supabaseSession.access_token))
+            {
+                ShowMode();
+                yield break;
+            }
+
+            if (!string.IsNullOrWhiteSpace(_playerName))
+                yield return SupabaseUpsertProfile();
+
+            yield return SupabaseCreateOnlineMatch(mode, "waiting", initialState);
+
+            if (_supabaseStatus.StartsWith("Created", StringComparison.Ordinal))
+            {
+                _waitingForOpponent = true;
+                _supabaseStatus = "Waiting for opponent. Share room code: " + _lastRoomCode;
+                StartRealtimeSubscription(_supabaseLastMatchId);
+                ShowWaitingRoom();
+            }
+            else
+            {
+                ShowMode();
+            }
+        }
+
+        private System.Collections.IEnumerator SupabaseSubmitFirstMove()
+        {
+            if (!EnsureSignedIn()) yield break;
+            if (string.IsNullOrEmpty(_supabaseLastMatchId))
+            {
+                _supabaseStatus = "Create a test match first.";
+                ShowOnline();
+                yield break;
+            }
+
+            _supabaseStatus = "Submitting first move...";
+            ShowOnline();
+
+            var moveJson = "{"
+                + JsonPair("matchId", _supabaseLastMatchId) + ","
+                + "\"clientMoveNumber\":" + _supabaseMoveNumber + ","
+                + "\"from\":{\"x\":4,\"y\":6},"
+                + "\"to\":{\"x\":4,\"y\":5},"
+                + "\"promote\":false"
+                + "}";
+
+            using (var request = JsonRequest(_supabaseConfig.submitOnlineMoveUrl, "POST", moveJson, _supabaseSession.access_token))
+            {
+                yield return request.SendWebRequest();
+                if (!IsSuccess(request))
+                {
+                    _supabaseStatus = "Submit move failed: " + ResponseSummary(request);
+                    ShowOnline();
+                    yield break;
+                }
+
+                var appliedServerState = TryApplyAuthoritativeStateFromResponse(request.downloadHandler.text);
+                _supabaseStatus = "Move accepted. Check matches.authoritative_state and moves.move_payload.\n" + Shorten(request.downloadHandler.text, 220);
+                if (!appliedServerState) _supabaseMoveNumber++;
+                ShowOnline();
+            }
+        }
+
+        private System.Collections.IEnumerator SupabaseSubmitMove(MoveOption move, bool promote)
+        {
+            if (string.IsNullOrEmpty(_supabaseLastMatchId) || _supabaseSession == null)
+            {
+                ApplyAcceptedLocalMove(move, promote);
+                yield break;
+            }
+
+            _gameStatus = "Submitting move to Supabase...";
+            ShowGame();
+
+            var moveJson = "{"
+                + JsonPair("matchId", _supabaseLastMatchId) + ","
+                + "\"clientMoveNumber\":" + _supabaseMoveNumber + ",";
+            if (move.DropKind.HasValue)
+                moveJson += JsonPair("dropPiece", PieceKindKey(move.DropKind.Value)) + ",";
+            else
+                moveJson += "\"from\":{\"x\":" + move.From.X + ",\"y\":" + move.From.Y + "},";
+            moveJson += "\"to\":{\"x\":" + move.To.X + ",\"y\":" + move.To.Y + "},"
+                + "\"promote\":" + (promote || move.MustPromote ? "true" : "false")
+                + "}";
+
+            using (var request = JsonRequest(_supabaseConfig.submitOnlineMoveUrl, "POST", moveJson, _supabaseSession.access_token))
+            {
+                yield return request.SendWebRequest();
+                if (!IsSuccess(request))
+                {
+                    _gameStatus = "Server rejected move: " + ResponseSummary(request);
+                    ShowGame();
+                    yield break;
+                }
+
+                if (TryApplyAuthoritativeStateFromResponse(request.downloadHandler.text))
+                {
+                    _supabaseStatus = "Move accepted by Supabase. Move #" + _supabaseMoveNumber;
+                    _selectedBoard = null;
+                    _selectedHand = null;
+                    _activeMoves.Clear();
+                    _gameStatus = _game.GameOver ? "Game over." : "Server accepted. Turn: " + _game.Turn;
+                    ShowGame();
+                }
+                else
+                {
+                    _supabaseMoveNumber++;
+                    _supabaseStatus = "Move accepted by Supabase. Move #" + _supabaseMoveNumber;
+                    ApplyAcceptedLocalMove(move, promote);
+                }
+            }
+        }
+
+        private System.Collections.IEnumerator SupabaseJoinRoomByCode(string code)
+        {
+            if (string.IsNullOrWhiteSpace(code))
+            {
+                _supabaseStatus = "Enter a room code.";
+                ShowOnline();
+                yield break;
+            }
+
+            yield return SupabaseEnsureSignedIn();
+            if (_supabaseSession == null || string.IsNullOrEmpty(_supabaseSession.access_token))
+            {
+                ShowOnline();
+                yield break;
+            }
+
+            _supabaseStatus = "Joining room " + code + "...";
+            ShowOnline();
+
+            using (var roomRequest = JsonRequest(RestUrl("rooms") + "?code=eq." + UnityWebRequest.EscapeURL(code) + "&select=*&limit=1", "GET", "", _supabaseSession.access_token))
+            {
+                yield return roomRequest.SendWebRequest();
+                if (!IsSuccess(roomRequest))
+                {
+                    _supabaseStatus = "Find room failed: " + ResponseSummary(roomRequest);
+                    ShowOnline();
+                    yield break;
+                }
+
+                var rooms = MiniJson.Deserialize(roomRequest.downloadHandler.text) as List<object>;
+                if (rooms == null || rooms.Count == 0)
+                {
+                    _supabaseStatus = "Room not found: " + code;
+                    ShowOnline();
+                    yield break;
+                }
+
+                var room = rooms[0] as Dictionary<string, object>;
+                var roomId = ValueString(room, "id");
+                var mode = ParseMode(ValueString(room, "mode"));
+
+                using (var matchRequest = JsonRequest(RestUrl("matches") + "?room_id=eq." + UnityWebRequest.EscapeURL(roomId) + "&select=*&limit=1", "GET", "", _supabaseSession.access_token))
+                {
+                    yield return matchRequest.SendWebRequest();
+                    if (!IsSuccess(matchRequest))
+                    {
+                        _supabaseStatus = "Find match failed: " + ResponseSummary(matchRequest);
+                        ShowOnline();
+                        yield break;
+                    }
+
+                    var matches = MiniJson.Deserialize(matchRequest.downloadHandler.text) as List<object>;
+                    if (matches == null || matches.Count == 0)
+                    {
+                        _supabaseStatus = "Room has no match yet.";
+                        ShowOnline();
+                        yield break;
+                    }
+
+                    var match = matches[0] as Dictionary<string, object>;
+                    var matchId = ValueString(match, "id");
+                    var now = DateTime.UtcNow.ToString("o");
+                    var playerJson = "{"
+                        + JsonPair("match_id", matchId) + ","
+                        + JsonPair("player_id", _supabaseSession.user.id) + ","
+                        + JsonPair("seat", "gote") + ","
+                        + JsonPair("joined_at", now)
+                        + "}";
+
+                    using (var playerRequest = JsonRequest(RestUrl("match_players"), "POST", playerJson, _supabaseSession.access_token))
+                    {
+                        playerRequest.SetRequestHeader("Prefer", "return=minimal");
+                        yield return playerRequest.SendWebRequest();
+                        if (!IsSuccess(playerRequest) && !ResponseSummary(playerRequest).Contains("duplicate"))
+                        {
+                            _supabaseStatus = "Join match failed: " + ResponseSummary(playerRequest);
+                            ShowOnline();
+                            yield break;
+                        }
+                    }
+
+                    yield return PatchTable("rooms", roomId, "{\"status\":\"ready\"}");
+                    yield return PatchTable("matches", matchId, "{\"status\":\"started\"}");
+
+                    _selectedMode = mode;
+                    _waitingForOpponent = false;
+                    _supabaseLastRoomId = roomId;
+                    _supabaseLastMatchId = matchId;
+                    _supabaseMoveNumber = Convert.ToInt32(ValueNumber(match, "move_number", 0));
+                    _supabaseStatus = "Joined room " + code + " as gote. Match: " + matchId;
+                    StartGame(mode);
+                    TryApplyAuthoritativeState(match.ContainsKey("authoritative_state") ? match["authoritative_state"] as Dictionary<string, object> : null);
+                    StartRealtimeSubscription(matchId);
+                }
+            }
+        }
+
+        private System.Collections.IEnumerator SupabaseRandomMatch(GameMode mode)
+        {
+            yield return SupabaseEnsureSignedIn();
+            if (_supabaseSession == null || string.IsNullOrEmpty(_supabaseSession.access_token))
+            {
+                ShowOnline();
+                yield break;
+            }
+
+            var modeName = ModeName(mode);
+            _supabaseStatus = "Searching waiting " + modeName + " room...";
+            ShowOnline();
+
+            using (var request = JsonRequest(RestUrl("rooms") + "?status=eq.waiting&mode=eq." + UnityWebRequest.EscapeURL(modeName) + "&select=*&order=created_at.asc&limit=1", "GET", "", _supabaseSession.access_token))
+            {
+                yield return request.SendWebRequest();
+                if (IsSuccess(request))
+                {
+                    var rooms = MiniJson.Deserialize(request.downloadHandler.text) as List<object>;
+                    if (rooms != null && rooms.Count > 0)
+                    {
+                        var room = rooms[0] as Dictionary<string, object>;
+                        _lastRoomCode = ValueString(room, "code");
+                        yield return SupabaseJoinRoomByCode(_lastRoomCode);
+                        yield break;
+                    }
+                }
+            }
+
+            if (mode == GameMode.Cost)
+            {
+                _supabaseStatus = "No waiting cost room found. Create a cost setup first.";
+                ShowCost();
+                yield break;
+            }
+
+            yield return SupabaseCreateOnlineMatch(mode, "waiting");
+            if (_supabaseStatus.StartsWith("Created", StringComparison.Ordinal))
+            {
+                _waitingForOpponent = true;
+                _supabaseStatus = "No waiting room found. Created room: " + _lastRoomCode;
+                StartRealtimeSubscription(_supabaseLastMatchId);
+                ShowWaitingRoom();
+            }
+            else
+            {
+                ShowOnline();
+            }
+        }
+
+        private System.Collections.IEnumerator SupabaseRefreshWaitingMatch()
+        {
+            if (string.IsNullOrEmpty(_supabaseLastMatchId) || _supabaseSession == null)
+            {
+                ShowOnline();
+                yield break;
+            }
+
+            var url = RestUrl("matches")
+                + "?id=eq." + UnityWebRequest.EscapeURL(_supabaseLastMatchId)
+                + "&select=*&limit=1";
+
+            using (var request = JsonRequest(url, "GET", "", _supabaseSession.access_token))
+            {
+                yield return request.SendWebRequest();
+                if (!IsSuccess(request))
+                {
+                    _supabaseStatus = "Refresh failed: " + ResponseSummary(request);
+                    ShowWaitingRoom();
+                    yield break;
+                }
+
+                var rows = MiniJson.Deserialize(request.downloadHandler.text) as List<object>;
+                var row = rows != null && rows.Count > 0 ? rows[0] as Dictionary<string, object> : null;
+                if (row == null)
+                {
+                    _supabaseStatus = "Waiting match not found.";
+                    ShowWaitingRoom();
+                    yield break;
+                }
+
+                HandleMatchRecordFromRealtimeOrRefresh(_supabaseLastMatchId, row);
+                if (_waitingForOpponent) ShowWaitingRoom();
+            }
+        }
+
+        private System.Collections.IEnumerator SupabaseCancelWaitingRoom()
+        {
+            _waitingForOpponent = false;
+            StopRealtimeSubscription();
+
+            if (!string.IsNullOrEmpty(_supabaseLastRoomId) && _supabaseSession != null)
+                yield return PatchTable("rooms", _supabaseLastRoomId, "{\"status\":\"canceled\"}");
+
+            if (!string.IsNullOrEmpty(_supabaseLastMatchId) && _supabaseSession != null)
+                yield return PatchTable("matches", _supabaseLastMatchId, "{\"status\":\"canceled\"}");
+
+            _supabaseStatus = "Waiting room canceled.";
+            _supabaseLastRoomId = "";
+            _supabaseLastMatchId = "";
+            _lastRoomCode = "";
+            ShowOnline();
+        }
+
+        private System.Collections.IEnumerator SupabaseInvitePlayer(string playerId)
+        {
+            if (string.IsNullOrWhiteSpace(playerId))
+            {
+                _supabaseStatus = "Enter target user ID.";
+                ShowOnline();
+                yield break;
+            }
+
+            yield return SupabaseEnsureSignedIn();
+            if (_supabaseSession == null || string.IsNullOrEmpty(_supabaseSession.access_token))
+            {
+                ShowOnline();
+                yield break;
+            }
+
+            if (string.IsNullOrEmpty(_supabaseLastRoomId) || string.IsNullOrEmpty(_supabaseLastMatchId))
+            {
+                yield return SupabaseCreateOnlineMatch(GameMode.Normal, "waiting");
+                if (!_supabaseStatus.StartsWith("Created", StringComparison.Ordinal))
+                {
+                    ShowOnline();
+                    yield break;
+                }
+            }
+
+            var now = DateTime.UtcNow.ToString("o");
+            var json = "{"
+                + JsonPair("room_id", _supabaseLastRoomId) + ","
+                + JsonPair("match_id", _supabaseLastMatchId) + ","
+                + JsonPair("from_player_id", _supabaseSession.user.id) + ","
+                + JsonPair("to_player_id", playerId) + ","
+                + JsonPair("status", "pending") + ","
+                + JsonPair("created_at", now) + ","
+                + JsonPair("updated_at", now)
+                + "}";
+
+            using (var request = JsonRequest(RestUrl("friend_invites"), "POST", json, _supabaseSession.access_token))
+            {
+                request.SetRequestHeader("Prefer", "return=minimal");
+                yield return request.SendWebRequest();
+                _supabaseStatus = IsSuccess(request)
+                    ? "Invite sent. Room code: " + _lastRoomCode
+                    : "Invite failed: " + ResponseSummary(request);
+                ShowOnline();
+            }
+        }
+
+        private System.Collections.IEnumerator SupabaseLoadInviteInbox()
+        {
+            yield return SupabaseEnsureSignedIn();
+            if (_supabaseSession == null || string.IsNullOrEmpty(_supabaseSession.access_token))
+            {
+                ShowOnline();
+                yield break;
+            }
+
+            var url = RestUrl("friend_invites")
+                + "?to_player_id=eq." + UnityWebRequest.EscapeURL(_supabaseSession.user.id)
+                + "&status=eq.pending&select=*&order=created_at.desc&limit=1";
+
+            using (var request = JsonRequest(url, "GET", "", _supabaseSession.access_token))
+            {
+                yield return request.SendWebRequest();
+                if (!IsSuccess(request))
+                {
+                    _supabaseStatus = "Inbox load failed: " + ResponseSummary(request);
+                    ShowOnline();
+                    yield break;
+                }
+
+                var rows = MiniJson.Deserialize(request.downloadHandler.text) as List<object>;
+                if (rows == null || rows.Count == 0)
+                {
+                    _supabaseStatus = "No pending invites.";
+                    ShowOnline();
+                    yield break;
+                }
+
+                var invite = rows[0] as Dictionary<string, object>;
+                var roomId = ValueString(invite, "room_id");
+                using (var roomRequest = JsonRequest(RestUrl("rooms") + "?id=eq." + UnityWebRequest.EscapeURL(roomId) + "&select=code&limit=1", "GET", "", _supabaseSession.access_token))
+                {
+                    yield return roomRequest.SendWebRequest();
+                    if (!IsSuccess(roomRequest))
+                    {
+                        _supabaseStatus = "Invite room load failed: " + ResponseSummary(roomRequest);
+                        ShowOnline();
+                        yield break;
+                    }
+
+                    var rooms = MiniJson.Deserialize(roomRequest.downloadHandler.text) as List<object>;
+                    var room = rooms != null && rooms.Count > 0 ? rooms[0] as Dictionary<string, object> : null;
+                    var code = ValueString(room, "code");
+                    if (string.IsNullOrEmpty(code))
+                    {
+                        _supabaseStatus = "Invite room not found.";
+                        ShowOnline();
+                        yield break;
+                    }
+
+                    _lastRoomCode = code;
+                    _supabaseStatus = "Invite found. Joining room " + code + "...";
+                    yield return SupabaseJoinRoomByCode(code);
+                }
+            }
+        }
+
+        private System.Collections.IEnumerator SupabaseCleanupOrphanRooms()
+        {
+            if (_supabaseSession == null || string.IsNullOrEmpty(_supabaseSession.access_token)) yield break;
+            using (var request = JsonRequest(RestUrl("rpc/cleanup_orphan_online_rooms"), "POST", "{}", _supabaseSession.access_token))
+            {
+                request.SetRequestHeader("Prefer", "return=minimal");
+                yield return request.SendWebRequest();
+            }
+        }
+
+        private System.Collections.IEnumerator PatchTable(string table, string id, string json)
+        {
+            using (var request = JsonRequest(RestUrl(table) + "?id=eq." + UnityWebRequest.EscapeURL(id), "PATCH", json, _supabaseSession.access_token))
+            {
+                request.SetRequestHeader("Prefer", "return=minimal");
+                yield return request.SendWebRequest();
+                if (!IsSuccess(request))
+                    _supabaseStatus = "Patch " + table + " failed: " + ResponseSummary(request);
+            }
+        }
+
+        private void StartMatchPolling(string matchId)
+        {
+            if (string.IsNullOrEmpty(matchId)) return;
+            _pollingMatchId = matchId;
+            StartCoroutine(SupabasePollMatchState(matchId));
+        }
+
+        private void StartRealtimeSubscription(string matchId)
+        {
+            if (string.IsNullOrEmpty(matchId)) return;
+            StopRealtimeSubscription();
+            _pollingMatchId = "";
+            _realtimeMatchId = matchId;
+            _realtimeCts = new CancellationTokenSource();
+            _supabaseStatus = "Connecting Realtime for match: " + Shorten(matchId, 8);
+            _ = RunRealtimeSubscription(matchId, _realtimeCts.Token);
+        }
+
+        private void StopRealtimeSubscription()
+        {
+            _pollingMatchId = "";
+            _realtimeMatchId = "";
+            try { _realtimeCts?.Cancel(); } catch { }
+            try { _realtimeSocket?.Abort(); } catch { }
+            try { _realtimeSocket?.Dispose(); } catch { }
+            _realtimeSocket = null;
+            _realtimeCts = null;
+        }
+
+        private async Task RunRealtimeSubscription(string matchId, CancellationToken token)
+        {
+            try
+            {
+                var socket = new ClientWebSocket();
+                _realtimeSocket = socket;
+                var url = RealtimeWebSocketUrl();
+                await socket.ConnectAsync(new Uri(url), token);
+
+                var topic = "realtime:match-" + matchId;
+                var joinRef = NextRealtimeRef();
+                var joinMessage = "{"
+                    + JsonPair("topic", topic) + ","
+                    + JsonPair("event", "phx_join") + ","
+                    + "\"payload\":{"
+                        + "\"config\":{"
+                            + "\"broadcast\":{\"ack\":false,\"self\":false},"
+                            + "\"presence\":{\"enabled\":false},"
+                            + "\"postgres_changes\":[{\"event\":\"UPDATE\",\"schema\":\"public\",\"table\":\"matches\",\"filter\":\"id=eq." + EscapeJson(matchId) + "\"}],"
+                            + "\"private\":false"
+                        + "},"
+                        + JsonPair("access_token", _supabaseSession.access_token)
+                    + "},"
+                    + JsonPair("ref", joinRef) + ","
+                    + JsonPair("join_ref", joinRef)
+                    + "}";
+
+                await SendRealtime(socket, joinMessage, token);
+                EnqueueMainThread(() => _supabaseStatus = "Realtime connecting...");
+
+                var heartbeatTask = RunRealtimeHeartbeat(socket, token);
+                await RunRealtimeReceiveLoop(socket, matchId, token);
+                await heartbeatTask;
+            }
+            catch (OperationCanceledException)
+            {
+            }
+            catch (Exception ex)
+            {
+                EnqueueMainThread(() =>
+                {
+                    if (_realtimeMatchId != matchId) return;
+                    _supabaseStatus = "Realtime failed. Polling fallback: " + Shorten(ex.Message, 120);
+                    StartMatchPolling(matchId);
+                });
+            }
+        }
+
+        private async Task RunRealtimeHeartbeat(ClientWebSocket socket, CancellationToken token)
+        {
+            while (!token.IsCancellationRequested && socket.State == WebSocketState.Open)
+            {
+                await Task.Delay(TimeSpan.FromSeconds(20), token);
+                var message = "{"
+                    + JsonPair("topic", "phoenix") + ","
+                    + JsonPair("event", "heartbeat") + ","
+                    + "\"payload\":{},"
+                    + JsonPair("ref", NextRealtimeRef()) + ","
+                    + "\"join_ref\":null"
+                    + "}";
+                await SendRealtime(socket, message, token);
+            }
+        }
+
+        private async Task RunRealtimeReceiveLoop(ClientWebSocket socket, string matchId, CancellationToken token)
+        {
+            var buffer = new byte[8192];
+            while (!token.IsCancellationRequested && socket.State == WebSocketState.Open)
+            {
+                var text = new System.Text.StringBuilder();
+                WebSocketReceiveResult result;
+                do
+                {
+                    result = await socket.ReceiveAsync(new ArraySegment<byte>(buffer), token);
+                    if (result.MessageType == WebSocketMessageType.Close) return;
+                    text.Append(System.Text.Encoding.UTF8.GetString(buffer, 0, result.Count));
+                } while (!result.EndOfMessage);
+
+                HandleRealtimeMessage(matchId, text.ToString());
+            }
+        }
+
+        private async Task SendRealtime(ClientWebSocket socket, string message, CancellationToken token)
+        {
+            var bytes = System.Text.Encoding.UTF8.GetBytes(message);
+            await socket.SendAsync(new ArraySegment<byte>(bytes), WebSocketMessageType.Text, true, token);
+        }
+
+        private void HandleRealtimeMessage(string matchId, string json)
+        {
+            var root = MiniJson.Deserialize(json) as Dictionary<string, object>;
+            if (root == null) return;
+
+            var eventName = ValueString(root, "event");
+            var payload = root.ContainsKey("payload") ? root["payload"] as Dictionary<string, object> : null;
+
+            if (eventName == "phx_reply")
+            {
+                var status = ValueString(payload, "status");
+                EnqueueMainThread(() =>
+                {
+                    if (_realtimeMatchId != matchId) return;
+                    _supabaseStatus = status == "ok" ? "Realtime joined." : "Realtime join failed: " + json;
+                });
+                return;
+            }
+
+            if (eventName == "system")
+            {
+                var status = ValueString(payload, "status");
+                var message = ValueString(payload, "message");
+                EnqueueMainThread(() =>
+                {
+                    if (_realtimeMatchId != matchId) return;
+                    _supabaseStatus = status == "ok" ? "Realtime live." : "Realtime system: " + Shorten(message, 120);
+                });
+                return;
+            }
+
+            if (eventName != "postgres_changes" || payload == null) return;
+
+            var data = payload.ContainsKey("data") ? payload["data"] as Dictionary<string, object> : null;
+            var record = data != null && data.ContainsKey("record") ? data["record"] as Dictionary<string, object> : null;
+            if (record == null) return;
+
+            EnqueueMainThread(() =>
+            {
+                HandleMatchRecordFromRealtimeOrRefresh(matchId, record);
+            });
+        }
+
+        private void HandleMatchRecordFromRealtimeOrRefresh(string matchId, Dictionary<string, object> record)
+        {
+            if (_realtimeMatchId != matchId && _supabaseLastMatchId != matchId) return;
+
+            var status = ValueString(record, "status");
+            var mode = ParseMode(ValueString(record, "mode", ModeName(_selectedMode)));
+            var serverMoveNumber = Convert.ToInt32(ValueNumber(record, "move_number", _supabaseMoveNumber));
+
+            if (_waitingForOpponent)
+            {
+                if (status == "started" || status == "ready")
+                {
+                    _waitingForOpponent = false;
+                    _selectedMode = mode;
+                    _supabaseMoveNumber = serverMoveNumber;
+                    StartGame(mode);
+                    _gameStatus = "Opponent joined. Turn: " + _game.Turn;
+                    var state = record.ContainsKey("authoritative_state") ? record["authoritative_state"] as Dictionary<string, object> : null;
+                    TryApplyAuthoritativeState(state);
+                    ShowGame();
+                }
+                else
+                {
+                    _supabaseStatus = "Waiting for opponent. Share room code: " + _lastRoomCode;
+                }
+                return;
+            }
+
+            if (serverMoveNumber < _supabaseMoveNumber) return;
+            var authoritativeState = record.ContainsKey("authoritative_state") ? record["authoritative_state"] as Dictionary<string, object> : null;
+            if (!TryApplyAuthoritativeState(authoritativeState)) return;
+            _supabaseMoveNumber = serverMoveNumber;
+            _gameStatus = _game.GameOver ? "Game over." : "Realtime synced. Turn: " + _game.Turn;
+            ShowGame();
+        }
+
+        private string RealtimeWebSocketUrl()
+        {
+            var uri = new Uri(TrimSlash(_supabaseConfig.projectUrl));
+            return "wss://" + uri.Host + "/realtime/v1/websocket?apikey=" + Uri.EscapeDataString(_supabaseConfig.anonPublicKey) + "&vsn=1.0.0";
+        }
+
+        private string NextRealtimeRef()
+        {
+            _realtimeRef++;
+            return _realtimeRef.ToString();
+        }
+
+        private void EnqueueMainThread(Action action)
+        {
+            lock (_mainThreadActions)
+            {
+                _mainThreadActions.Enqueue(action);
+            }
+        }
+
+        private System.Collections.IEnumerator SupabasePollMatchState(string matchId)
+        {
+            while (_pollingMatchId == matchId && !string.IsNullOrEmpty(_supabaseLastMatchId))
+            {
+                yield return new WaitForSeconds(2f);
+                if (_supabaseSession == null || string.IsNullOrEmpty(_supabaseSession.access_token)) continue;
+
+                var url = RestUrl("matches")
+                    + "?id=eq." + UnityWebRequest.EscapeURL(matchId)
+                    + "&select=authoritative_state,move_number,current_turn,status&limit=1";
+
+                using (var request = JsonRequest(url, "GET", "", _supabaseSession.access_token))
+                {
+                    yield return request.SendWebRequest();
+                    if (!IsSuccess(request)) continue;
+
+                    var rows = MiniJson.Deserialize(request.downloadHandler.text) as List<object>;
+                    if (rows == null || rows.Count == 0) continue;
+
+                    var row = rows[0] as Dictionary<string, object>;
+                    if (row == null) continue;
+
+                    var serverMoveNumber = Convert.ToInt32(ValueNumber(row, "move_number", _supabaseMoveNumber));
+                    if (serverMoveNumber < _supabaseMoveNumber) continue;
+
+                    var state = row.ContainsKey("authoritative_state") ? row["authoritative_state"] as Dictionary<string, object> : null;
+                    if (TryApplyAuthoritativeState(state))
+                    {
+                        _supabaseMoveNumber = serverMoveNumber;
+                        _gameStatus = _game.GameOver ? "Game over." : "Synced from Supabase. Turn: " + _game.Turn;
+                        ShowGame();
+                    }
+                }
+            }
+        }
+
+        private void ApplyAcceptedLocalMove(MoveOption move, bool promote)
+        {
+            _game.Apply(move, promote);
+            _selectedBoard = null;
+            _selectedHand = null;
+            _activeMoves.Clear();
+            _gameStatus = _game.GameOver ? "Game over." : "Move accepted. Turn: " + _game.Turn;
+            if (_game.GameOver) FinishGame();
+            else ShowGame();
+        }
+
+        private bool TryApplyAuthoritativeStateFromResponse(string json)
+        {
+            var root = MiniJson.Deserialize(json) as Dictionary<string, object>;
+            if (root == null) return false;
+
+            var state = root.ContainsKey("state")
+                ? root["state"] as Dictionary<string, object>
+                : root.ContainsKey("state_after")
+                    ? root["state_after"] as Dictionary<string, object>
+                    : null;
+
+            return TryApplyAuthoritativeState(state);
+        }
+
+        private bool TryApplyAuthoritativeState(Dictionary<string, object> state)
+        {
+            if (state == null) return false;
+            var board = state.ContainsKey("board") ? state["board"] as List<object> : null;
+            if (board == null || board.Count != 9) return false;
+
+            var next = new ShogiState { Mode = ParseMode(ValueString(state, "mode")) };
+            for (var y = 0; y < 9; y++)
+            {
+                var row = board[y] as List<object>;
+                if (row == null || row.Count != 9) return false;
+                for (var x = 0; x < 9; x++)
+                {
+                    var cell = row[x] as Dictionary<string, object>;
+                    if (cell == null)
+                    {
+                        next.Board[x, y] = null;
+                        continue;
+                    }
+
+                    var materials = ParseMaterials(cell);
+                    next.Board[x, y] = new Piece(ParsePieceKind(ValueString(cell, "kind")), ParseSide(ValueString(cell, "owner")), materials);
+                }
+            }
+
+            next.Turn = ParseSide(ValueString(state, "turn"));
+            next.GameOver = ValueString(state, "status") == "completed";
+            next.ResultReason = ValueString(state, "resultReason");
+            var winner = ValueString(state, "winner");
+            next.Winner = string.IsNullOrEmpty(winner) ? (PlayerSide?)null : ParseSide(winner);
+
+            var hands = state.ContainsKey("hands") ? state["hands"] as Dictionary<string, object> : null;
+            if (hands != null)
+            {
+                ApplyHand(next, hands, "sente", PlayerSide.Sente);
+                ApplyHand(next, hands, "gote", PlayerSide.Gote);
+            }
+
+            var lastMove = state.ContainsKey("lastMove") ? state["lastMove"] as Dictionary<string, object> : null;
+            if (lastMove != null)
+            {
+                next.LastFrom = ParseNullablePos(lastMove.ContainsKey("from") ? lastMove["from"] : null);
+                next.LastTo = ParseNullablePos(lastMove.ContainsKey("to") ? lastMove["to"] : null);
+            }
+
+            _game = next;
+            _supabaseMoveNumber = Convert.ToInt32(ValueNumber(state, "moveNumber", _supabaseMoveNumber));
+            return true;
+        }
+
+        private static void ApplyHand(ShogiState state, Dictionary<string, object> hands, string key, PlayerSide side)
+        {
+            var hand = hands.ContainsKey(key) ? hands[key] as Dictionary<string, object> : null;
+            if (hand == null) return;
+            foreach (var piece in new[] { PieceKind.Pawn, PieceKind.Lance, PieceKind.Knight, PieceKind.Silver, PieceKind.Gold, PieceKind.Bishop, PieceKind.Rook })
+                state.Hands[side][piece] = Convert.ToInt32(ValueNumber(hand, PieceKindKey(piece), 0));
+        }
+
+        private static BoardPos? ParseNullablePos(object value)
+        {
+            var dict = value as Dictionary<string, object>;
+            if (dict == null) return null;
+            return new BoardPos(Convert.ToInt32(ValueNumber(dict, "x", 0)), Convert.ToInt32(ValueNumber(dict, "y", 0)));
+        }
+
+        private static PieceKind[] ParseMaterials(Dictionary<string, object> cell)
+        {
+            var values = cell.ContainsKey("materials") ? cell["materials"] as List<object> : null;
+            if (values == null || values.Count == 0) return null;
+            return values.Select(value => ParsePieceKind(Convert.ToString(value))).ToArray();
+        }
+
+        private static string ValueString(Dictionary<string, object> dict, string key, string fallback = "")
+        {
+            if (dict == null || !dict.ContainsKey(key) || dict[key] == null) return fallback;
+            return Convert.ToString(dict[key]);
+        }
+
+        private static double ValueNumber(Dictionary<string, object> dict, string key, double fallback = 0)
+        {
+            if (dict == null || !dict.ContainsKey(key) || dict[key] == null) return fallback;
+            try { return Convert.ToDouble(dict[key]); }
+            catch { return fallback; }
+        }
+
+        private static GameMode ParseMode(string value)
+        {
+            switch ((value ?? "").ToLowerInvariant())
+            {
+                case "gacha": return GameMode.Gacha;
+                case "cost": return GameMode.Cost;
+                case "merge": return GameMode.Merge;
+                default: return GameMode.Normal;
+            }
+        }
+
+        private static PlayerSide ParseSide(string value)
+        {
+            return string.Equals(value, "gote", StringComparison.OrdinalIgnoreCase) ? PlayerSide.Gote : PlayerSide.Sente;
+        }
+
+        private static PieceKind ParsePieceKind(string value)
+        {
+            switch ((value ?? "").ToLowerInvariant())
+            {
+                case "king": return PieceKind.King;
+                case "pawn": return PieceKind.Pawn;
+                case "lance": return PieceKind.Lance;
+                case "knight": return PieceKind.Knight;
+                case "silver": return PieceKind.Silver;
+                case "gold": return PieceKind.Gold;
+                case "bishop": return PieceKind.Bishop;
+                case "rook": return PieceKind.Rook;
+                case "pro_pawn": return PieceKind.ProPawn;
+                case "pro_lance": return PieceKind.ProLance;
+                case "pro_knight": return PieceKind.ProKnight;
+                case "pro_silver": return PieceKind.ProSilver;
+                case "horse": return PieceKind.Horse;
+                case "dragon": return PieceKind.Dragon;
+                case "merged": return PieceKind.Merged;
+                default: return PieceKind.Pawn;
+            }
+        }
+
+        private static string PieceKindKey(PieceKind kind)
+        {
+            switch (kind)
+            {
+                case PieceKind.Pawn: return "pawn";
+                case PieceKind.Lance: return "lance";
+                case PieceKind.Knight: return "knight";
+                case PieceKind.Silver: return "silver";
+                case PieceKind.Gold: return "gold";
+                case PieceKind.Bishop: return "bishop";
+                case PieceKind.Rook: return "rook";
+                case PieceKind.ProPawn: return "pro_pawn";
+                case PieceKind.ProLance: return "pro_lance";
+                case PieceKind.ProKnight: return "pro_knight";
+                case PieceKind.ProSilver: return "pro_silver";
+                case PieceKind.Horse: return "horse";
+                case PieceKind.Dragon: return "dragon";
+                case PieceKind.Merged: return "merged";
+                case PieceKind.King: return "king";
+                default: return "pawn";
+            }
+        }
+
+        private bool HasSupabaseConfig()
+        {
+            return _supabaseConfig != null &&
+                   !string.IsNullOrWhiteSpace(_supabaseConfig.projectUrl) &&
+                   !string.IsNullOrWhiteSpace(_supabaseConfig.anonPublicKey);
+        }
+
+        private bool EnsureSignedIn()
+        {
+            if (HasSupabaseConfig() && _supabaseSession != null && !string.IsNullOrEmpty(_supabaseSession.access_token))
+                return true;
+
+            _supabaseStatus = "Please run Anonymous Login first.";
+            ShowOnline();
+            return false;
+        }
+
+        private UnityWebRequest JsonRequest(string url, string method, string body, string accessToken)
+        {
+            var request = new UnityWebRequest(url, method);
+            var bytes = System.Text.Encoding.UTF8.GetBytes(body);
+            request.uploadHandler = new UploadHandlerRaw(bytes);
+            request.downloadHandler = new DownloadHandlerBuffer();
+            request.SetRequestHeader("Content-Type", "application/json");
+            request.SetRequestHeader("apikey", _supabaseConfig.anonPublicKey);
+            request.SetRequestHeader("Authorization", "Bearer " + (string.IsNullOrEmpty(accessToken) ? _supabaseConfig.anonPublicKey : accessToken));
+            return request;
+        }
+
+        private string RestUrl(string table)
+        {
+            return TrimSlash(_supabaseConfig.projectUrl) + "/rest/v1/" + table;
+        }
+
+        private static bool IsSuccess(UnityWebRequest request)
+        {
+            return request.responseCode >= 200 && request.responseCode < 300;
+        }
+
+        private static string ResponseSummary(UnityWebRequest request)
+        {
+            var body = string.IsNullOrEmpty(request.downloadHandler.text) ? request.error : request.downloadHandler.text;
+            return request.responseCode + " " + Shorten(body, 260);
+        }
+
+        private static string TrimSlash(string value)
+        {
+            return (value ?? "").TrimEnd('/');
+        }
+
+        private static string JsonPair(string key, string value)
+        {
+            return "\"" + EscapeJson(key) + "\":\"" + EscapeJson(value) + "\"";
+        }
+
+        private string InitialServerStateJson(GameMode mode, ShogiState initialState = null)
+        {
+            var state = initialState;
+            if (state == null)
+            {
+                if (mode == GameMode.Gacha)
+                    state = ShogiState.CreateGacha(_gachaWeights);
+                else if (mode == GameMode.Cost)
+                    state = ShogiState.CreateCost(_costSetup);
+                else
+                    state = ShogiState.CreateStandard(mode);
+            }
+
+            return SerializeStateJson(state, "started");
+        }
+
+        private static string SerializeStateJson(ShogiState state, string status)
+        {
+            return "{"
+                + JsonPair("mode", ModeName(state.Mode)) + ","
+                + "\"board\":" + SerializeBoardJson(state) + ","
+                + "\"hands\":" + SerializeHandsJson(state) + ","
+                + JsonPair("turn", SideKey(state.Turn)) + ","
+                + "\"moveNumber\":0,"
+                + JsonPair("status", status) + ","
+                + "\"winner\":null,"
+                + "\"resultReason\":null,"
+                + "\"lastMove\":null,"
+                + "\"positionHistory\":[]"
+                + "}";
+        }
+
+        private static string SerializeBoardJson(ShogiState state)
+        {
+            var rows = new List<string>();
+            for (var y = 0; y < 9; y++)
+            {
+                var cells = new List<string>();
+                for (var x = 0; x < 9; x++)
+                {
+                    var piece = state.Board[x, y];
+                    cells.Add(piece == null
+                        ? "null"
+                        : SerializePieceJson(piece));
+                }
+                rows.Add("[" + string.Join(",", cells) + "]");
+            }
+            return "[" + string.Join(",", rows) + "]";
+        }
+
+        private static string SerializePieceJson(Piece piece)
+        {
+            var json = "{" + JsonPair("kind", PieceKindKey(piece.Kind)) + "," + JsonPair("owner", SideKey(piece.Owner));
+            if (piece.Materials != null && piece.Materials.Length > 0)
+                json += ",\"materials\":[" + string.Join(",", piece.Materials.Select(kind => "\"" + PieceKindKey(kind) + "\"")) + "]";
+            return json + "}";
+        }
+
+        private static string SerializeHandsJson(ShogiState state)
+        {
+            return "{"
+                + JsonPair("sente", "placeholder").Replace("\"placeholder\"", SerializeHandJson(state, PlayerSide.Sente)) + ","
+                + JsonPair("gote", "placeholder").Replace("\"placeholder\"", SerializeHandJson(state, PlayerSide.Gote))
+                + "}";
+        }
+
+        private static string SerializeHandJson(ShogiState state, PlayerSide side)
+        {
+            var parts = new List<string>();
+            foreach (var kind in new[] { PieceKind.Pawn, PieceKind.Lance, PieceKind.Knight, PieceKind.Silver, PieceKind.Gold, PieceKind.Bishop, PieceKind.Rook })
+                parts.Add("\"" + PieceKindKey(kind) + "\":" + state.Hands[side][kind]);
+            return "{" + string.Join(",", parts) + "}";
+        }
+
+        private static string SideKey(PlayerSide side)
+        {
+            return side == PlayerSide.Sente ? "sente" : "gote";
+        }
+
+        private static string EscapeJson(string value)
+        {
+            return (value ?? "")
+                .Replace("\\", "\\\\")
+                .Replace("\"", "\\\"")
+                .Replace("\n", "\\n")
+                .Replace("\r", "\\r");
+        }
+
+        private static string Shorten(string value, int max)
+        {
+            if (string.IsNullOrEmpty(value) || value.Length <= max) return value;
+            return value.Substring(0, max) + "...";
+        }
+
+        private static string ModeName(GameMode mode)
+        {
+            switch (mode)
+            {
+                case GameMode.Normal: return "normal";
+                case GameMode.Gacha: return "gacha";
+                case GameMode.Cost: return "cost";
+                case GameMode.Merge: return "merge";
+                default: return "normal";
+            }
+        }
+
         private void ShowGuard(bool banned)
         {
-            var root = Panel("Guard", Color.black);
-            Text(root, banned ? "ACCESS LIMITED" : "MAINTENANCE", 64, new Vector2(0.5f, 0.62f), new Vector2(860, 100), Color.white);
-            Text(root, banned ? "This account cannot play right now." : "Service is temporarily unavailable.", 30, new Vector2(0.5f, 0.52f), new Vector2(820, 90), Color.white);
-            Button(root, "Retry", new Vector2(0.5f, 0.4f), new Vector2(440, 78), Lime(), ShowTitle);
+            var root = Panel("Guard", ShogiBeyondTheme.SpaceNavy);
+            DrawAstroBackground(root);
+            DrawAstroPanel(root, new Vector2(0.5f, 0.54f), new Vector2(930, 470), banned ? ShogiBeyondTheme.Coral : ShogiBeyondTheme.RetroCream);
+            DrawAstroHeader(root, banned ? "ACCESS LIMITED" : "MAINTENANCE", new Vector2(0.5f, 0.62f), new Vector2(820, 92));
+            Text(root, banned ? "This account cannot play right now." : "Service is temporarily unavailable.", 29, new Vector2(0.5f, 0.52f), new Vector2(820, 90), ShogiBeyondTheme.RetroCream);
+            AstroButton(root, "RETRY", new Vector2(0.5f, 0.4f), new Vector2(440, 78), ShogiBeyondTheme.AlertRed, ShogiBeyondTheme.RetroCream, ShowTitle);
         }
 
         private void StartGame(GameMode mode)
@@ -863,32 +3003,39 @@ namespace ShogiBeyond
             }
             _selectedMode = mode;
             _game = ShogiState.CreateStandard(mode);
+            _selectedBoard = null;
+            _selectedHand = null;
+            _activeMoves.Clear();
+            _gameStatus = "Tap one of your pieces. Sente pieces are at the bottom.";
             ShowGame();
         }
 
         private void ShowGame()
         {
-            var root = Panel("Game", new Color(0.02f, 0.02f, 0.02f));
-            Text(root, _game.Mode + " / Turn: " + _game.Turn, 34, new Vector2(0.5f, 0.95f), new Vector2(900, 60), Color.white);
+            var root = Panel("Game", ShogiBeyondTheme.SpaceNavy);
+            DrawAstroBackground(root);
+            Text(root, _game.Mode + " / Turn: " + _game.Turn, 34, new Vector2(0.5f, 0.95f), new Vector2(900, 60), ShogiBeyondTheme.RetroCream);
             if (_game.IsInCheck(_game.Turn) && !_game.GameOver)
-                Text(root, "CHECK", 30, new Vector2(0.5f, 0.91f), new Vector2(300, 50), Color.red);
+                Text(root, "CHECK", 30, new Vector2(0.5f, 0.91f), new Vector2(300, 50), ShogiBeyondTheme.Coral);
+            Text(root, _gameStatus, 23, new Vector2(0.5f, 0.885f), new Vector2(900, 50), ShogiBeyondTheme.Mint);
             DrawHands(root, PlayerSide.Gote, 0.82f);
             DrawBoard(root);
             DrawHands(root, PlayerSide.Sente, 0.18f);
-            Button(root, "Resign", new Vector2(0.23f, 0.055f), new Vector2(260, 62), Color.white, () =>
+            AstroButton(root, "RESIGN", new Vector2(0.23f, 0.055f), new Vector2(260, 62), ShogiBeyondTheme.PanelBlue, ShogiBeyondTheme.Coral, () =>
             {
                 _game.GameOver = true;
                 _game.Winner = ShogiState.Opponent(_game.Turn);
                 _game.ResultReason = "Resigned";
                 FinishGame();
             });
-            Button(root, "Menu", new Vector2(0.77f, 0.055f), new Vector2(260, 62), Color.white, ShowMode);
+            AstroButton(root, "MENU", new Vector2(0.77f, 0.055f), new Vector2(260, 62), ShogiBeyondTheme.PanelBlue, ShogiBeyondTheme.RetroCream, ShowMode);
 
             if (_game.GameOver)
             {
                 var result = _game.Winner.HasValue ? (_game.Winner == PlayerSide.Sente ? "SENTE WIN" : "GOTE WIN") : "DRAW";
-                Text(root, result + "\n" + _game.ResultReason, 60, new Vector2(0.5f, 0.5f), new Vector2(820, 220), new Color(1f, 0.95f, 0.15f));
-                Button(root, "Save Cost Favorite", new Vector2(0.5f, 0.28f), new Vector2(480, 72), _game.Mode == GameMode.Cost ? Lime() : Color.gray, () => { if (_game.Mode == GameMode.Cost) SaveCostFavorite(); });
+                DrawAstroPanel(root, new Vector2(0.5f, 0.5f), new Vector2(850, 270), ShogiBeyondTheme.RetroCream);
+                Text(root, result + "\n" + _game.ResultReason, 58, new Vector2(0.5f, 0.5f), new Vector2(820, 220), ShogiBeyondTheme.RetroCream);
+                AstroButton(root, "SAVE COST FAVORITE", new Vector2(0.5f, 0.28f), new Vector2(520, 72), _game.Mode == GameMode.Cost ? ShogiBeyondTheme.AlertRed : ShogiBeyondTheme.PanelBlue, ShogiBeyondTheme.RetroCream, () => { if (_game.Mode == GameMode.Cost) SaveCostFavorite(); });
             }
         }
 
@@ -936,7 +3083,7 @@ namespace ShogiBeyond
         private void DrawHands(RectTransform root, PlayerSide side, float y)
         {
             var label = side == PlayerSide.Sente ? "Sente hand" : "Gote hand";
-            Text(root, label, 24, new Vector2(0.12f, y), new Vector2(220, 46), Color.white);
+            Text(root, label, 24, new Vector2(0.12f, y), new Vector2(220, 46), ShogiBeyondTheme.RetroCream);
             var pieces = new[] { PieceKind.Pawn, PieceKind.Lance, PieceKind.Knight, PieceKind.Silver, PieceKind.Gold, PieceKind.Bishop, PieceKind.Rook };
             for (var i = 0; i < pieces.Length; i++)
             {
@@ -960,17 +3107,8 @@ namespace ShogiBeyond
             var selectedMove = _activeMoves.FirstOrDefault(m => m.To.Equals(pos));
             if (selectedMove != null)
             {
-                if (selectedMove.CanPromote && !selectedMove.MustPromote)
-                {
-                    _game.Apply(selectedMove, true);
-                }
-                else _game.Apply(selectedMove);
-
-                _selectedBoard = null;
-                _selectedHand = null;
-                _activeMoves.Clear();
-                if (_game.GameOver) FinishGame();
-                else ShowGame();
+                var promote = selectedMove.CanPromote && !selectedMove.MustPromote;
+                StartCoroutine(SupabaseSubmitMove(selectedMove, promote));
                 return;
             }
 
@@ -980,6 +3118,7 @@ namespace ShogiBeyond
                 _selectedHand = null;
                 _selectedBoard = pos;
                 _activeMoves = _game.LegalMovesFrom(pos);
+                _gameStatus = "Selected " + PieceLabel(piece.Kind) + " at " + pos.X + "," + pos.Y + ". Legal moves: " + _activeMoves.Count;
                 ShowGame();
                 return;
             }
@@ -987,6 +3126,7 @@ namespace ShogiBeyond
             _selectedBoard = null;
             _selectedHand = null;
             _activeMoves.Clear();
+            _gameStatus = piece == null ? "Empty square. Tap your piece first." : "That is not the current player's piece.";
             ShowGame();
         }
 
@@ -1026,6 +3166,23 @@ namespace ShogiBeyond
             return button;
         }
 
+        private Button LocalButton(Transform root, string label, Vector2 position, Vector2 size, Color color, Action action)
+        {
+            var go = new GameObject("Button");
+            go.transform.SetParent(root, false);
+            var image = go.AddComponent<Image>();
+            image.color = color;
+            var button = go.AddComponent<Button>();
+            button.onClick.AddListener(() => action());
+            var rt = go.GetComponent<RectTransform>();
+            rt.anchorMin = rt.anchorMax = new Vector2(0.5f, 0.5f);
+            rt.sizeDelta = size;
+            rt.anchoredPosition = position;
+            var text = Text(rt, label, 30, new Vector2(0.5f, 0.5f), size, Color.black);
+            text.raycastTarget = false;
+            return button;
+        }
+
         private Text Text(Transform root, string value, int size, Vector2 anchor, Vector2 rectSize, Color color)
         {
             var go = new GameObject("Text");
@@ -1047,15 +3204,20 @@ namespace ShogiBeyond
 
         private InputField Input(Transform root, string value, Vector2 anchor, Vector2 size)
         {
+            AstroBlock(root, anchor + new Vector2(0.008f, -0.005f), size + new Vector2(14, 14), ShogiBeyondTheme.Ink, 0f, 20);
+            AstroBlock(root, anchor, size + new Vector2(10, 10), ShogiBeyondTheme.RetroCream, 0f, 20);
             var go = new GameObject("Input");
             go.transform.SetParent(root, false);
-            go.AddComponent<Image>().color = Color.white;
+            var image = go.AddComponent<Image>();
+            image.color = ShogiBeyondTheme.DeepNavy;
+            image.sprite = RoundedSprite(18);
+            image.type = Image.Type.Sliced;
             var input = go.AddComponent<InputField>();
-            var text = Text(go.transform, value, 34, new Vector2(0.5f, 0.5f), new Vector2(size.x - 28, size.y - 20), Color.black);
+            var text = Text(go.transform, value, 34, new Vector2(0.5f, 0.5f), new Vector2(size.x - 40, size.y - 20), ShogiBeyondTheme.RetroCream);
             text.alignment = TextAnchor.MiddleLeft;
             input.textComponent = text;
             input.text = value;
-            var placeholder = Text(go.transform, "name", 30, new Vector2(0.5f, 0.5f), new Vector2(size.x - 28, size.y - 20), new Color(0.45f, 0.45f, 0.45f));
+            var placeholder = Text(go.transform, "name", 30, new Vector2(0.5f, 0.5f), new Vector2(size.x - 40, size.y - 20), WithAlpha(ShogiBeyondTheme.Mint, 0.55f));
             placeholder.alignment = TextAnchor.MiddleLeft;
             input.placeholder = placeholder;
             var rt = go.GetComponent<RectTransform>();
@@ -1066,7 +3228,7 @@ namespace ShogiBeyond
 
         private void Back(RectTransform root)
         {
-            Button(root, "Back", new Vector2(0.12f, 0.055f), new Vector2(210, 58), Color.white, ShowMode);
+            AstroButton(root, "BACK", new Vector2(0.16f, 0.055f), new Vector2(260, 64), ShogiBeyondTheme.PanelBlue, ShogiBeyondTheme.RetroCream, ShowMode);
         }
 
         private void Toast(RectTransform root, string message)
@@ -1074,7 +3236,7 @@ namespace ShogiBeyond
             Text(root, message, 28, new Vector2(0.5f, 0.2f), new Vector2(850, 80), new Color(1f, 0.95f, 0.15f));
         }
 
-        private static Color Lime() => new Color(0.75f, 1f, 0.02f);
+        private static Color Lime() => ShogiBeyondTheme.Lime;
 
         private static string PieceLabel(PieceKind kind)
         {
@@ -1127,5 +3289,220 @@ namespace ShogiBeyond
         {
             return string.Join("\n", _stats.Where(kv => kv.Key != GameMode.CpuBattle).Select(kv => kv.Key + "  W:" + kv.Value[0] + " L:" + kv.Value[1] + " D:" + kv.Value[2]));
         }
+    }
+
+    public static class MiniJson
+    {
+        public static object Deserialize(string json)
+        {
+            if (string.IsNullOrEmpty(json)) return null;
+            return Parser.Parse(json);
+        }
+
+        private sealed class Parser
+        {
+            private readonly string _json;
+            private int _index;
+
+            private Parser(string json)
+            {
+                _json = json;
+            }
+
+            public static object Parse(string json)
+            {
+                return new Parser(json).ParseValue();
+            }
+
+            private object ParseValue()
+            {
+                SkipWhitespace();
+                if (_index >= _json.Length) return null;
+
+                var c = _json[_index];
+                if (c == '{') return ParseObject();
+                if (c == '[') return ParseArray();
+                if (c == '"') return ParseString();
+                if (c == '-' || char.IsDigit(c)) return ParseNumber();
+                if (Match("true")) return true;
+                if (Match("false")) return false;
+                if (Match("null")) return null;
+                return null;
+            }
+
+            private Dictionary<string, object> ParseObject()
+            {
+                var table = new Dictionary<string, object>();
+                _index++;
+
+                while (true)
+                {
+                    SkipWhitespace();
+                    if (_index >= _json.Length) return table;
+                    if (_json[_index] == '}')
+                    {
+                        _index++;
+                        return table;
+                    }
+
+                    var key = ParseString();
+                    SkipWhitespace();
+                    if (_index < _json.Length && _json[_index] == ':') _index++;
+                    table[key] = ParseValue();
+
+                    SkipWhitespace();
+                    if (_index < _json.Length && _json[_index] == ',')
+                    {
+                        _index++;
+                        continue;
+                    }
+                    if (_index < _json.Length && _json[_index] == '}')
+                    {
+                        _index++;
+                        return table;
+                    }
+                }
+            }
+
+            private List<object> ParseArray()
+            {
+                var array = new List<object>();
+                _index++;
+
+                while (true)
+                {
+                    SkipWhitespace();
+                    if (_index >= _json.Length) return array;
+                    if (_json[_index] == ']')
+                    {
+                        _index++;
+                        return array;
+                    }
+
+                    array.Add(ParseValue());
+                    SkipWhitespace();
+                    if (_index < _json.Length && _json[_index] == ',')
+                    {
+                        _index++;
+                        continue;
+                    }
+                    if (_index < _json.Length && _json[_index] == ']')
+                    {
+                        _index++;
+                        return array;
+                    }
+                }
+            }
+
+            private string ParseString()
+            {
+                if (_index >= _json.Length || _json[_index] != '"') return "";
+                _index++;
+                var builder = new System.Text.StringBuilder();
+
+                while (_index < _json.Length)
+                {
+                    var c = _json[_index++];
+                    if (c == '"') break;
+                    if (c != '\\')
+                    {
+                        builder.Append(c);
+                        continue;
+                    }
+
+                    if (_index >= _json.Length) break;
+                    var escaped = _json[_index++];
+                    switch (escaped)
+                    {
+                        case '"': builder.Append('"'); break;
+                        case '\\': builder.Append('\\'); break;
+                        case '/': builder.Append('/'); break;
+                        case 'b': builder.Append('\b'); break;
+                        case 'f': builder.Append('\f'); break;
+                        case 'n': builder.Append('\n'); break;
+                        case 'r': builder.Append('\r'); break;
+                        case 't': builder.Append('\t'); break;
+                        case 'u':
+                            if (_index + 4 <= _json.Length)
+                            {
+                                var hex = _json.Substring(_index, 4);
+                                if (ushort.TryParse(hex, System.Globalization.NumberStyles.HexNumber, null, out var code))
+                                    builder.Append((char)code);
+                                _index += 4;
+                            }
+                            break;
+                        default:
+                            builder.Append(escaped);
+                            break;
+                    }
+                }
+
+                return builder.ToString();
+            }
+
+            private object ParseNumber()
+            {
+                var start = _index;
+                if (_json[_index] == '-') _index++;
+                while (_index < _json.Length && char.IsDigit(_json[_index])) _index++;
+                if (_index < _json.Length && _json[_index] == '.')
+                {
+                    _index++;
+                    while (_index < _json.Length && char.IsDigit(_json[_index])) _index++;
+                }
+                if (_index < _json.Length && (_json[_index] == 'e' || _json[_index] == 'E'))
+                {
+                    _index++;
+                    if (_index < _json.Length && (_json[_index] == '+' || _json[_index] == '-')) _index++;
+                    while (_index < _json.Length && char.IsDigit(_json[_index])) _index++;
+                }
+
+                var value = _json.Substring(start, _index - start);
+                if (value.IndexOf('.') >= 0 || value.IndexOf('e') >= 0 || value.IndexOf('E') >= 0)
+                {
+                    if (double.TryParse(value, System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out var dbl))
+                        return dbl;
+                    return 0d;
+                }
+
+                if (long.TryParse(value, System.Globalization.NumberStyles.Integer, System.Globalization.CultureInfo.InvariantCulture, out var lng))
+                    return lng;
+                return 0L;
+            }
+
+            private bool Match(string value)
+            {
+                if (_index + value.Length > _json.Length) return false;
+                if (string.Compare(_json, _index, value, 0, value.Length, StringComparison.Ordinal) != 0) return false;
+                _index += value.Length;
+                return true;
+            }
+
+            private void SkipWhitespace()
+            {
+                while (_index < _json.Length && char.IsWhiteSpace(_json[_index])) _index++;
+            }
+        }
+    }
+
+    [Serializable]
+    public sealed class SupabaseConfig
+    {
+        public string projectUrl;
+        public string anonPublicKey;
+        public string submitOnlineMoveUrl;
+    }
+
+    [Serializable]
+    public sealed class SupabaseSession
+    {
+        public string access_token;
+        public SupabaseUser user;
+    }
+
+    [Serializable]
+    public sealed class SupabaseUser
+    {
+        public string id;
     }
 }
