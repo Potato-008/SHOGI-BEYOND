@@ -570,7 +570,7 @@ namespace ShogiBeyond
 
     public sealed class ShogiBeyondApp : MonoBehaviour
     {
-        private const string AppBuild = "Unity Supabase build 2026-06-27-44";
+        private const string AppBuild = "Unity Supabase build 2026-06-28-03";
         private const string PlayerNameKey = "shogi_beyond_player_name";
         private readonly Dictionary<PieceKind, int> _costs = new Dictionary<PieceKind, int>
         {
@@ -882,7 +882,8 @@ namespace ShogiBeyond
             ModeButton(modeButtons, "COST SHOGI", new Vector2(215, 230), ShogiBeyondTheme.RetroOrange, animateIntro, 0.36f, () => StartCoroutine(ShowModeActionMenu(modeFrame, modeButtons, GameMode.Cost)));
             ModeButton(modeButtons, "MERGE SHOGI", new Vector2(-215, -30), ShogiBeyondTheme.PanelBlue, animateIntro, 0.3f, () => StartCoroutine(ShowModeActionMenu(modeFrame, modeButtons, GameMode.Merge)));
             ModeButton(modeButtons, "GACHA SHOGI", new Vector2(215, -30), ShogiBeyondTheme.Mint, animateIntro, 0.48f, () => StartCoroutine(ShowModeActionMenu(modeFrame, modeButtons, GameMode.Gacha)));
-            ModeButton(modeButtons, "CPU BATTLE", new Vector2(-215, -290), ShogiBeyondTheme.Seafoam, animateIntro, 0.42f, () => Toast(root, "CPU Battle is shown in menu only."));
+            ModeButton(modeButtons, "FRIEND ROOM", new Vector2(-215, -290), ShogiBeyondTheme.HotPink, animateIntro, 0.42f, () => StartCoroutine(ShowFriendInviteMenu(modeFrame, modeButtons)));
+            ModeButton(modeButtons, "CPU BATTLE", new Vector2(215, -290), ShogiBeyondTheme.Seafoam, animateIntro, 0.54f, () => Toast(root, "CPU Battle is shown in menu only."));
 
             AstroButton(root, "ONLINE LOBBY", new Vector2(0.5f, 0.115f), new Vector2(720, 96), ShogiBeyondTheme.AlertRed, ShogiBeyondTheme.RetroCream, ShowOnline);
 
@@ -1119,7 +1120,7 @@ namespace ShogiBeyond
 
         private System.Collections.IEnumerator ShowModeActionMenu(RectTransform modeFrame, RectTransform modeButtons, GameMode mode)
         {
-            var actionMenu = LocalContainer(modeFrame, "ModeActionMenu", new Vector2(180f, 0f), new Vector2(820, 650));
+            var actionMenu = LocalContainer(modeFrame, "ModeActionMenu", new Vector2(180f, 0f), new Vector2(820, 840));
             var group = EnsureCanvasGroup(actionMenu.gameObject);
             group.alpha = 0f;
             group.blocksRaycasts = false;
@@ -1134,6 +1135,7 @@ namespace ShogiBeyond
                 {
                     new ModeAction("RANDOM MATCH", accent, () => StartCoroutine(AnimateActionMenuExitRight(actionMenu, StartRandomMatchImmediate(GameMode.Cost, initialState)))),
                     new ModeAction("CREATE ROOM", accent, () => StartCoroutine(AnimateActionMenuExitRight(actionMenu, StartRoomCreateImmediate(GameMode.Cost, initialState)))),
+                    new ModeAction("ENTER ROOM ID", accent, () => StartCoroutine(AnimateActionMenuExitRight(actionMenu, ShowRoomCodeEntryAfterMenuExit(mode)))),
                     new ModeAction("BOARD SETUP", accent, () => StartCoroutine(AnimateActionMenuExitRight(actionMenu, ShowCostAfterMenuExit()))),
                     new ModeAction("BACK", ShogiBeyondTheme.PanelBlue, () => StartCoroutine(HideModeActionMenu(modeButtons, actionMenu)))
                 };
@@ -1144,6 +1146,7 @@ namespace ShogiBeyond
                 {
                     new ModeAction("RANDOM MATCH", accent, () => StartCoroutine(AnimateActionMenuExitRight(actionMenu, StartRandomMatchImmediate(mode, initialState)))),
                     new ModeAction("CREATE ROOM", accent, () => StartCoroutine(AnimateActionMenuExitRight(actionMenu, StartRoomCreateImmediate(mode, initialState)))),
+                    new ModeAction("ENTER ROOM ID", accent, () => StartCoroutine(AnimateActionMenuExitRight(actionMenu, ShowRoomCodeEntryAfterMenuExit(mode)))),
                     new ModeAction("BACK", ShogiBeyondTheme.PanelBlue, () => StartCoroutine(HideModeActionMenu(modeButtons, actionMenu)))
                 };
             }
@@ -1173,6 +1176,152 @@ namespace ShogiBeyond
             actionMenu.anchoredPosition = Vector2.zero;
             group.alpha = 1f;
             group.blocksRaycasts = true;
+        }
+
+        private System.Collections.IEnumerator ShowFriendInviteMenu(RectTransform modeFrame, RectTransform modeButtons)
+        {
+            var inviteMenu = LocalContainer(modeFrame, "FriendInviteMenu", new Vector2(180f, 0f), new Vector2(820, 840));
+            var group = EnsureCanvasGroup(inviteMenu.gameObject);
+            group.alpha = 0f;
+            group.blocksRaycasts = false;
+            DrawFriendInviteMenuContent(inviteMenu, modeButtons, null);
+
+            var buttonsGroup = EnsureCanvasGroup(modeButtons.gameObject);
+            buttonsGroup.blocksRaycasts = false;
+            var buttonsStart = modeButtons.anchoredPosition;
+            var menuStart = inviteMenu.anchoredPosition;
+            var elapsed = 0f;
+            const float duration = 0.24f;
+
+            while (elapsed < duration && modeButtons != null && inviteMenu != null)
+            {
+                elapsed += Time.deltaTime;
+                var t = Mathf.SmoothStep(0f, 1f, Mathf.Clamp01(elapsed / duration));
+                modeButtons.anchoredPosition = buttonsStart + new Vector2(210f * t, 0f);
+                inviteMenu.anchoredPosition = menuStart + new Vector2(-180f * t, 0f);
+                buttonsGroup.alpha = 1f - t;
+                group.alpha = t;
+                yield return null;
+            }
+
+            if (modeButtons == null || inviteMenu == null) yield break;
+            modeButtons.gameObject.SetActive(false);
+            inviteMenu.anchoredPosition = Vector2.zero;
+            group.alpha = 1f;
+            group.blocksRaycasts = true;
+            yield return SupabaseLoadInviteInboxIntoMenu(inviteMenu, modeButtons);
+        }
+
+        private void DrawFriendInviteMenuContent(RectTransform inviteMenu, RectTransform modeButtons, List<Dictionary<string, object>> invites)
+        {
+            for (var i = inviteMenu.childCount - 1; i >= 0; i--)
+                Destroy(inviteMenu.GetChild(i).gameObject);
+
+            const float titleHeight = 78f;
+            const float titleY = 300f;
+            const float listWidth = 690f;
+            const float listHeight = 410f;
+            const float listY = 35f;
+            const float backY = -300f;
+            var title = Text(inviteMenu, "FRIEND INVITES", 38, new Vector2(0.5f, 0.5f), new Vector2(720, titleHeight), ShogiBeyondTheme.RetroCream);
+            title.GetComponent<RectTransform>().anchoredPosition = new Vector2(0f, titleY);
+            title.fontStyle = FontStyle.Bold;
+
+            if (invites == null)
+            {
+                Text(inviteMenu, "LOADING", 34, new Vector2(0.5f, 0.5f), new Vector2(listWidth, 90), ShogiBeyondTheme.RetroCream)
+                    .GetComponent<RectTransform>().anchoredPosition = new Vector2(0f, listY);
+            }
+            else if (invites.Count == 0)
+            {
+                Text(inviteMenu, "\u62db\u5f85\u304c\u3042\u308a\u307e\u305b\u3093", 34, new Vector2(0.5f, 0.5f), new Vector2(listWidth, 90), ShogiBeyondTheme.RetroCream)
+                    .GetComponent<RectTransform>().anchoredPosition = new Vector2(0f, listY);
+            }
+            else
+            {
+                DrawInviteScrollList(inviteMenu, invites, new Vector2(0f, listY), new Vector2(listWidth, listHeight));
+            }
+
+            ModeActionButton(inviteMenu, "BACK", new Vector2(0, backY), ShogiBeyondTheme.PanelBlue, () => StartCoroutine(HideModeActionMenu(modeButtons, inviteMenu)));
+        }
+
+        private void DrawInviteScrollList(Transform root, List<Dictionary<string, object>> invites, Vector2 position, Vector2 size)
+        {
+            UiBlock(root, position, size + new Vector2(18, 18), ShogiBeyondTheme.RetroCream, 12);
+            UiBlock(root, position, size, ShogiBeyondTheme.DeepNavy, 8);
+
+            var viewport = LocalContainer(root, "InviteViewport", position, size - new Vector2(28, 28));
+            viewport.gameObject.AddComponent<RectMask2D>();
+            var content = LocalContainer(viewport, "InviteContent", Vector2.zero, new Vector2(viewport.sizeDelta.x, 1));
+            content.anchorMin = new Vector2(0.5f, 1f);
+            content.anchorMax = new Vector2(0.5f, 1f);
+            content.pivot = new Vector2(0.5f, 1f);
+            content.anchoredPosition = Vector2.zero;
+
+            const float rowHeight = 86f;
+            const float gap = 10f;
+            var contentHeight = invites.Count * rowHeight + Mathf.Max(0, invites.Count - 1) * gap;
+            content.sizeDelta = new Vector2(viewport.sizeDelta.x, Mathf.Max(contentHeight, viewport.sizeDelta.y));
+
+            for (var i = 0; i < invites.Count; i++)
+            {
+                var invite = invites[i];
+                var y = -rowHeight * 0.5f - i * (rowHeight + gap);
+                var roomId = ValueString(invite, "room_id");
+                var from = Shorten(ValueString(invite, "from_player_id"), 12);
+                UiBlock(content, new Vector2(0, y), new Vector2(content.sizeDelta.x - 8, rowHeight), ShogiBeyondTheme.RetroCream, 10);
+                UiBlock(content, new Vector2(-75, y), new Vector2(content.sizeDelta.x - 190, rowHeight - 20), ShogiBeyondTheme.SpaceNavy, 8);
+                Text(content, "FROM " + from, 21, new Vector2(0.5f, 0.5f), new Vector2(content.sizeDelta.x - 230, rowHeight - 22), ShogiBeyondTheme.RetroCream)
+                    .GetComponent<RectTransform>().anchoredPosition = new Vector2(-95, y);
+                var capturedRoomId = roomId;
+                var join = LocalButton(content, "JOIN", new Vector2(content.sizeDelta.x * 0.5f - 92, y), new Vector2(150, 58), WithAlpha(ShogiBeyondTheme.AlertRed, 0.01f), () => StartCoroutine(SupabaseJoinInviteRoom(capturedRoomId)));
+                UiBlock(content, new Vector2(content.sizeDelta.x * 0.5f - 92, y), new Vector2(150, 58), ShogiBeyondTheme.AlertRed, 8);
+                var joinText = join.GetComponentInChildren<Text>();
+                joinText.color = ShogiBeyondTheme.RetroCream;
+                joinText.fontStyle = FontStyle.Bold;
+                joinText.fontSize = 22;
+                join.transform.SetAsLastSibling();
+            }
+
+            var scroll = viewport.gameObject.AddComponent<ScrollRect>();
+            scroll.content = content;
+            scroll.viewport = viewport;
+            scroll.horizontal = false;
+            scroll.vertical = true;
+            scroll.movementType = ScrollRect.MovementType.Clamped;
+            scroll.scrollSensitivity = 36f;
+        }
+
+        private System.Collections.IEnumerator SupabaseLoadInviteInboxIntoMenu(RectTransform inviteMenu, RectTransform modeButtons)
+        {
+            _supabaseStatus = "Loading invites...";
+            yield return SupabaseEnsureSignedIn();
+            if (_supabaseSession == null || string.IsNullOrEmpty(_supabaseSession.access_token))
+            {
+                DrawFriendInviteMenuContent(inviteMenu, modeButtons, new List<Dictionary<string, object>>());
+                yield break;
+            }
+
+            var url = RestUrl("friend_invites")
+                + "?to_player_id=eq." + UnityWebRequest.EscapeURL(_supabaseSession.user.id)
+                + "&status=eq.pending&select=*&order=created_at.desc&limit=30";
+
+            using (var request = JsonRequest(url, "GET", "", _supabaseSession.access_token))
+            {
+                yield return request.SendWebRequest();
+                if (!IsSuccess(request))
+                {
+                    _supabaseStatus = "Inbox load failed: " + ResponseSummary(request);
+                    DrawFriendInviteMenuContent(inviteMenu, modeButtons, new List<Dictionary<string, object>>());
+                    yield break;
+                }
+
+                var rows = MiniJson.Deserialize(request.downloadHandler.text) as List<object>;
+                var invites = rows == null
+                    ? new List<Dictionary<string, object>>()
+                    : rows.Select(row => row as Dictionary<string, object>).Where(row => row != null).ToList();
+                DrawFriendInviteMenuContent(inviteMenu, modeButtons, invites);
+            }
         }
 
         private System.Collections.IEnumerator HideModeActionMenu(RectTransform modeButtons, RectTransform actionMenu)
@@ -1227,11 +1376,13 @@ namespace ShogiBeyond
 
         private void DrawModeActionMenuContent(Transform root, string titleText, ModeAction[] actions)
         {
-            const float titleY = 205f;
             const float titleHeight = 78f;
-            const float titleToButtonsMargin = 40f;
-            const float buttonHeight = 104f;
-            const float gap = 14f;
+            const float titleToButtonsMargin = 32f;
+            const float buttonHeight = 82f;
+            const float gap = 10f;
+            var buttonsHeight = actions.Length * buttonHeight + Mathf.Max(0, actions.Length - 1) * gap;
+            var contentHeight = titleHeight + titleToButtonsMargin + buttonsHeight;
+            var titleY = contentHeight * 0.5f - titleHeight * 0.5f;
             var title = Text(root, titleText, 38, new Vector2(0.5f, 0.5f), new Vector2(720, titleHeight), ShogiBeyondTheme.RetroCream);
             var titleRt = title.GetComponent<RectTransform>();
             titleRt.anchoredPosition = new Vector2(0f, titleY);
@@ -1271,16 +1422,22 @@ namespace ShogiBeyond
             yield break;
         }
 
+        private System.Collections.IEnumerator ShowRoomCodeEntryAfterMenuExit(GameMode mode)
+        {
+            ShowRoomCodeEntry(mode);
+            yield break;
+        }
+
         private void ModeActionButton(Transform root, string label, Vector2 position, Color accent, Action action)
         {
-            UiBlock(root, position, new Vector2(560, 104), ShogiBeyondTheme.RetroCream, 14);
-            UiBlock(root, position, new Vector2(536, 80), ShogiBeyondTheme.DeepNavy, 10);
-            var button = LocalButton(root, label, position, new Vector2(560, 104), WithAlpha(ShogiBeyondTheme.DeepNavy, 0.01f), action);
+            UiBlock(root, position, new Vector2(560, 82), ShogiBeyondTheme.RetroCream, 14);
+            UiBlock(root, position, new Vector2(536, 58), ShogiBeyondTheme.DeepNavy, 10);
+            var button = LocalButton(root, label, position, new Vector2(560, 82), WithAlpha(ShogiBeyondTheme.DeepNavy, 0.01f), action);
             var text = button.GetComponentInChildren<Text>();
             text.color = ShogiBeyondTheme.RetroCream;
             text.fontStyle = FontStyle.Bold;
-            text.fontSize = 30;
-            UiBlock(root, position + new Vector2(-248, 0), new Vector2(12, 62), accent, 4);
+            text.fontSize = 26;
+            UiBlock(root, position + new Vector2(-248, 0), new Vector2(12, 42), accent, 4);
         }
 
         private ShogiState InitialStateForModeAction(GameMode mode)
@@ -1405,27 +1562,66 @@ namespace ShogiBeyond
 
         private void DrawModeMenu(RectTransform root)
         {
+            var items = new[]
+            {
+                new MenuAction("USER NAME", ShowName),
+                new MenuAction("COST EDIT", ShowCost),
+                new MenuAction("STATS", ShowStats),
+                new MenuAction("TITLE", ShowTitle)
+            };
+
+            const int columns = 2;
+            var itemSize = new Vector2(360, 124);
+            var closeSize = new Vector2(730, 112);
+            const float gap = 10f;
+            const float closeGap = 10f;
+            const float padding = 28f;
+            var rows = Mathf.CeilToInt(items.Length / (float)columns);
+            var gridSize = new Vector2(columns * itemSize.x + (columns - 1) * gap, rows * itemSize.y + (rows - 1) * gap);
+            var contentSize = new Vector2(Mathf.Max(gridSize.x, closeSize.x), gridSize.y + closeGap + closeSize.y);
+            var modalSize = contentSize + new Vector2(padding * 2f, padding * 2f);
+
             var modal = new GameObject("ModeMenu").AddComponent<RectTransform>();
             modal.SetParent(root, false);
-            modal.anchorMin = modal.anchorMax = new Vector2(0.5f, 0.52f);
-            modal.sizeDelta = new Vector2(792, 430);
+            modal.anchorMin = modal.anchorMax = new Vector2(0.5f, 0.5f);
+            modal.sizeDelta = modalSize;
             modal.anchoredPosition = Vector2.zero;
 
-            UiBlock(modal, new Vector2(10, -10), new Vector2(810, 448), ShogiBeyondTheme.Ink, 22);
-            UiBlock(modal, Vector2.zero, new Vector2(792, 430), ShogiBeyondTheme.RetroCream, 22);
+            UiBlock(modal, new Vector2(10, -10), modalSize + new Vector2(18, 18), ShogiBeyondTheme.Ink, 22);
+            UiBlock(modal, Vector2.zero, modalSize, ShogiBeyondTheme.RetroCream, 22);
 
-            DrawMenuItem(modal, "USER NAME", new Vector2(-183, 103), ShowName);
-            DrawMenuItem(modal, "COST EDIT", new Vector2(183, 103), ShowCost);
-            DrawMenuItem(modal, "STATS", new Vector2(-183, -27), ShowStats);
-            DrawMenuItem(modal, "TITLE", new Vector2(183, -27), ShowTitle);
-            DrawMenuCloseButton(modal, new Vector2(0, -158));
+            var contentTop = contentSize.y * 0.5f;
+            var gridTop = contentTop - itemSize.y * 0.5f;
+            for (var i = 0; i < items.Length; i++)
+            {
+                var col = i % columns;
+                var row = i / columns;
+                var x = -gridSize.x * 0.5f + itemSize.x * 0.5f + col * (itemSize.x + gap);
+                var y = gridTop - row * (itemSize.y + gap);
+                DrawMenuItem(modal, items[i].Label, new Vector2(x, y), itemSize, items[i].Action);
+            }
+
+            var closeY = -contentSize.y * 0.5f + closeSize.y * 0.5f;
+            DrawMenuCloseButton(modal, new Vector2(0, closeY), closeSize);
         }
 
-        private void DrawMenuItem(Transform root, string label, Vector2 position, Action action)
+        private struct MenuAction
         {
-            UiBlock(root, position, new Vector2(360, 124), ShogiBeyondTheme.RetroCream, 14);
-            UiBlock(root, position, new Vector2(336, 100), ShogiBeyondTheme.SpaceNavy, 10);
-            var button = LocalButton(root, label, position, new Vector2(360, 124), WithAlpha(ShogiBeyondTheme.SpaceNavy, 0.01f), () =>
+            public readonly string Label;
+            public readonly Action Action;
+
+            public MenuAction(string label, Action action)
+            {
+                Label = label;
+                Action = action;
+            }
+        }
+
+        private void DrawMenuItem(Transform root, string label, Vector2 position, Vector2 size, Action action)
+        {
+            UiBlock(root, position, size, ShogiBeyondTheme.RetroCream, 14);
+            UiBlock(root, position, size - new Vector2(24, 24), ShogiBeyondTheme.SpaceNavy, 10);
+            var button = LocalButton(root, label, position, size, WithAlpha(ShogiBeyondTheme.SpaceNavy, 0.01f), () =>
             {
                 _modeMenuOpen = false;
                 action();
@@ -1438,11 +1634,11 @@ namespace ShogiBeyond
             text.fontSize = 29;
         }
 
-        private void DrawMenuCloseButton(Transform root, Vector2 position)
+        private void DrawMenuCloseButton(Transform root, Vector2 position, Vector2 size)
         {
-            UiBlock(root, position, new Vector2(726, 112), ShogiBeyondTheme.RetroCream, 14);
-            UiBlock(root, position, new Vector2(702, 88), ShogiBeyondTheme.SpaceNavy, 10);
-            var button = LocalButton(root, "CLOSE", position, new Vector2(726, 112), WithAlpha(ShogiBeyondTheme.SpaceNavy, 0.01f), () =>
+            UiBlock(root, position, size, ShogiBeyondTheme.RetroCream, 14);
+            UiBlock(root, position, size - new Vector2(24, 24), ShogiBeyondTheme.SpaceNavy, 10);
+            var button = LocalButton(root, "CLOSE", position, size, WithAlpha(ShogiBeyondTheme.SpaceNavy, 0.01f), () =>
             {
                 _modeMenuOpen = false;
                 _skipNextModeIntro = true;
@@ -1463,6 +1659,24 @@ namespace ShogiBeyond
             title.fontStyle = FontStyle.Bold;
             Text(root, StatsText(), 28, new Vector2(0.5f, 0.55f), new Vector2(820, 360), ShogiBeyondTheme.RetroCream);
             AstroButton(root, "BACK", new Vector2(0.5f, 0.26f), new Vector2(360, 76), ShogiBeyondTheme.PanelBlue, ShogiBeyondTheme.RetroCream, ShowMode);
+        }
+
+        private void ShowRoomCodeEntry(GameMode mode)
+        {
+            var root = Panel("RoomCodeEntry", ShogiBeyondTheme.SpaceNavy);
+            DrawRetroFutureGridBackground(root);
+            Text(root, AppBuild, 14, new Vector2(0.5f, 0.985f), new Vector2(900, 28), WithAlpha(ShogiBeyondTheme.RetroCream, 0.75f));
+            DrawAstroPanel(root, new Vector2(0.5f, 0.55f), new Vector2(920, 560), ShogiBeyondTheme.RetroCream);
+            DrawAstroHeader(root, "ENTER ROOM ID", new Vector2(0.5f, 0.69f), new Vector2(720, 86));
+            Text(root, ModeName(mode).ToUpperInvariant(), 26, new Vector2(0.5f, 0.62f), new Vector2(760, 56), ShogiBeyondTheme.RetroCream);
+            var input = Input(root, _lastRoomCode, new Vector2(0.5f, 0.52f), new Vector2(660, 86));
+            Text(root, _supabaseStatus, 22, new Vector2(0.5f, 0.43f), new Vector2(760, 76), WithAlpha(ShogiBeyondTheme.Mint, 0.95f));
+            AstroButton(root, "JOIN", new Vector2(0.5f, 0.34f), new Vector2(520, 82), ShogiBeyondTheme.AlertRed, ShogiBeyondTheme.RetroCream, () =>
+            {
+                _lastRoomCode = NormalizeName(input.text).ToUpperInvariant();
+                StartCoroutine(SupabaseJoinRoomByCode(_lastRoomCode));
+            });
+            AstroButton(root, "BACK", new Vector2(0.5f, 0.25f), new Vector2(360, 70), ShogiBeyondTheme.PanelBlue, ShogiBeyondTheme.RetroCream, ShowMode);
         }
 
         private RectTransform DrawModeFrameLocal(RectTransform root, Vector2 anchor, Vector2 size)
@@ -2673,16 +2887,19 @@ namespace ShogiBeyond
 
         private System.Collections.IEnumerator SupabaseLoadInviteInbox()
         {
+            _supabaseStatus = "Loading invites...";
+            ShowInviteInbox(null);
             yield return SupabaseEnsureSignedIn();
             if (_supabaseSession == null || string.IsNullOrEmpty(_supabaseSession.access_token))
             {
-                ShowOnline();
+                _supabaseStatus = "Sign in failed.";
+                ShowInviteInbox(null);
                 yield break;
             }
 
             var url = RestUrl("friend_invites")
                 + "?to_player_id=eq." + UnityWebRequest.EscapeURL(_supabaseSession.user.id)
-                + "&status=eq.pending&select=*&order=created_at.desc&limit=1";
+                + "&status=eq.pending&select=*&order=created_at.desc&limit=5";
 
             using (var request = JsonRequest(url, "GET", "", _supabaseSession.access_token))
             {
@@ -2690,44 +2907,96 @@ namespace ShogiBeyond
                 if (!IsSuccess(request))
                 {
                     _supabaseStatus = "Inbox load failed: " + ResponseSummary(request);
-                    ShowOnline();
+                    ShowInviteInbox(null);
                     yield break;
                 }
 
                 var rows = MiniJson.Deserialize(request.downloadHandler.text) as List<object>;
                 if (rows == null || rows.Count == 0)
                 {
-                    _supabaseStatus = "No pending invites.";
-                    ShowOnline();
+                    _supabaseStatus = "招待がありません";
+                    ShowInviteInbox(new List<Dictionary<string, object>>());
                     yield break;
                 }
 
-                var invite = rows[0] as Dictionary<string, object>;
-                var roomId = ValueString(invite, "room_id");
-                using (var roomRequest = JsonRequest(RestUrl("rooms") + "?id=eq." + UnityWebRequest.EscapeURL(roomId) + "&select=code&limit=1", "GET", "", _supabaseSession.access_token))
+                var invites = rows.Select(row => row as Dictionary<string, object>).Where(row => row != null).ToList();
+                _supabaseStatus = "Select an invite.";
+                ShowInviteInbox(invites);
+            }
+        }
+
+        private void ShowInviteInbox(List<Dictionary<string, object>> invites)
+        {
+            var root = Panel("InviteInbox", ShogiBeyondTheme.SpaceNavy);
+            DrawRetroFutureGridBackground(root);
+            Text(root, AppBuild, 14, new Vector2(0.5f, 0.985f), new Vector2(900, 28), WithAlpha(ShogiBeyondTheme.RetroCream, 0.75f));
+            DrawAstroPanel(root, new Vector2(0.5f, 0.55f), new Vector2(940, 920), ShogiBeyondTheme.RetroCream);
+            DrawAstroHeader(root, "FRIEND INVITES", new Vector2(0.5f, 0.77f), new Vector2(760, 86));
+            Text(root, _supabaseStatus, 24, new Vector2(0.5f, 0.69f), new Vector2(820, 80), WithAlpha(ShogiBeyondTheme.Mint, 0.95f));
+
+            if (invites == null)
+            {
+                Text(root, "LOADING", 38, new Vector2(0.5f, 0.55f), new Vector2(760, 90), ShogiBeyondTheme.RetroCream).fontStyle = FontStyle.Bold;
+            }
+            else if (invites.Count == 0)
+            {
+                Text(root, "招待がありません", 34, new Vector2(0.5f, 0.55f), new Vector2(760, 90), ShogiBeyondTheme.RetroCream).fontStyle = FontStyle.Bold;
+            }
+            else
+            {
+                const float rowHeight = 92f;
+                const float gap = 12f;
+                var total = invites.Count * rowHeight + (invites.Count - 1) * gap;
+                var topY = total * 0.5f - rowHeight * 0.5f;
+                for (var i = 0; i < invites.Count; i++)
                 {
-                    yield return roomRequest.SendWebRequest();
-                    if (!IsSuccess(roomRequest))
-                    {
-                        _supabaseStatus = "Invite room load failed: " + ResponseSummary(roomRequest);
-                        ShowOnline();
-                        yield break;
-                    }
-
-                    var rooms = MiniJson.Deserialize(roomRequest.downloadHandler.text) as List<object>;
-                    var room = rooms != null && rooms.Count > 0 ? rooms[0] as Dictionary<string, object> : null;
-                    var code = ValueString(room, "code");
-                    if (string.IsNullOrEmpty(code))
-                    {
-                        _supabaseStatus = "Invite room not found.";
-                        ShowOnline();
-                        yield break;
-                    }
-
-                    _lastRoomCode = code;
-                    _supabaseStatus = "Invite found. Joining room " + code + "...";
-                    yield return SupabaseJoinRoomByCode(code);
+                    var invite = invites[i];
+                    var y = topY - i * (rowHeight + gap);
+                    var roomId = ValueString(invite, "room_id");
+                    var from = Shorten(ValueString(invite, "from_player_id"), 12);
+                    UiBlock(root, new Vector2(0, y), new Vector2(760, rowHeight), ShogiBeyondTheme.RetroCream, 12);
+                    UiBlock(root, new Vector2(-80, y), new Vector2(560, rowHeight - 24), ShogiBeyondTheme.DeepNavy, 8);
+                    Text(root, "FROM " + from, 22, new Vector2(0.5f, 0.5f), new Vector2(500, rowHeight - 24), ShogiBeyondTheme.RetroCream).GetComponent<RectTransform>().anchoredPosition = new Vector2(-110, y);
+                    var capturedRoomId = roomId;
+                    AstroButton(root, "JOIN", new Vector2(0.68f, 0.5f + y / 1920f), new Vector2(210, 58), ShogiBeyondTheme.AlertRed, ShogiBeyondTheme.RetroCream, () => StartCoroutine(SupabaseJoinInviteRoom(capturedRoomId)));
                 }
+            }
+
+            AstroButton(root, "BACK", new Vector2(0.5f, 0.23f), new Vector2(360, 70), ShogiBeyondTheme.PanelBlue, ShogiBeyondTheme.RetroCream, ShowMode);
+        }
+
+        private System.Collections.IEnumerator SupabaseJoinInviteRoom(string roomId)
+        {
+            if (string.IsNullOrWhiteSpace(roomId))
+            {
+                _supabaseStatus = "Invite room is missing.";
+                ShowInviteInbox(new List<Dictionary<string, object>>());
+                yield break;
+            }
+
+            using (var roomRequest = JsonRequest(RestUrl("rooms") + "?id=eq." + UnityWebRequest.EscapeURL(roomId) + "&select=code&limit=1", "GET", "", _supabaseSession.access_token))
+            {
+                yield return roomRequest.SendWebRequest();
+                if (!IsSuccess(roomRequest))
+                {
+                    _supabaseStatus = "Invite room load failed: " + ResponseSummary(roomRequest);
+                    ShowInviteInbox(new List<Dictionary<string, object>>());
+                    yield break;
+                }
+
+                var rooms = MiniJson.Deserialize(roomRequest.downloadHandler.text) as List<object>;
+                var room = rooms != null && rooms.Count > 0 ? rooms[0] as Dictionary<string, object> : null;
+                var code = ValueString(room, "code");
+                if (string.IsNullOrEmpty(code))
+                {
+                    _supabaseStatus = "Invite room not found.";
+                    ShowInviteInbox(new List<Dictionary<string, object>>());
+                    yield break;
+                }
+
+                _lastRoomCode = code;
+                _supabaseStatus = "Joining room " + code + "...";
+                yield return SupabaseJoinRoomByCode(code);
             }
         }
 
