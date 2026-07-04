@@ -38,6 +38,13 @@ namespace ShogiBeyond
         public static readonly Color RetroCream = new Color32(255, 222, 153, 255);
         public static readonly Color RetroOrange = new Color32(255, 126, 35, 255);
         public static readonly Color AlertRed = new Color32(245, 55, 52, 255);
+        public static readonly Color CyberBlack = new Color32(1, 5, 18, 255);
+        public static readonly Color CyberPanel = new Color32(3, 18, 48, 238);
+        public static readonly Color CyberCyan = new Color32(31, 221, 255, 255);
+        public static readonly Color CyberBlue = new Color32(20, 115, 255, 255);
+        public static readonly Color CyberViolet = new Color32(173, 63, 255, 255);
+        public static readonly Color CyberPink = new Color32(255, 77, 218, 255);
+        public static readonly Color CyberGreen = new Color32(50, 255, 155, 255);
 
         public static readonly Color[] LogoLayerColors =
         {
@@ -570,7 +577,7 @@ namespace ShogiBeyond
 
     public sealed class ShogiBeyondApp : MonoBehaviour
     {
-        private const string AppBuild = "Unity Supabase build 2026-06-28-03";
+        private const string AppBuild = "Unity Supabase build 2026-07-04-01";
         private const string PlayerNameKey = "shogi_beyond_player_name";
         private readonly Dictionary<PieceKind, int> _costs = new Dictionary<PieceKind, int>
         {
@@ -604,6 +611,11 @@ namespace ShogiBeyond
         private bool _modeMenuOpen;
         private bool _modeDebugHideChrome;
         private bool _skipNextModeIntro;
+        private RectTransform _modeRoot;
+        private RectTransform _modeTitleWindow;
+        private RectTransform _modeFrame;
+        private bool _waitingInRandomMatch;
+        private RectTransform _randomMatchActionMenu;
         private string _gameStatus = "Tap a piece.";
         private ShogiState _game;
         private GameMode _selectedMode = GameMode.Normal;
@@ -699,18 +711,150 @@ namespace ShogiBeyond
 
         private void ShowTitle()
         {
-            var root = Panel("Title", ShogiBeyondTheme.Cream);
-            DrawLayeredTitleLogo(root);
-            Text(root, AppBuild, 18, new Vector2(0.5f, 0.945f), new Vector2(850, 36), ShogiBeyondTheme.Ink);
-            var start = Button(root, "START", new Vector2(0.5f, 0.245f), new Vector2(520, 88), ShogiBeyondTheme.LogoPurple, () =>
+            var root = Panel("Title", ShogiBeyondTheme.CyberBlack);
+            DrawCyberBackground(root);
+            DrawNeonLogo(root);
+            DrawHologramPedestal(root, new Vector2(0.5f, 0.48f), 520f);
+            DrawCyberShogiPiece(root, new Vector2(0.5f, 0.54f), new Vector2(270, 390), ShogiBeyondTheme.CyberCyan, "\u5c06");
+            Text(root, AppBuild, 14, new Vector2(0.5f, 0.965f), new Vector2(850, 32), WithAlpha(ShogiBeyondTheme.CyberCyan, 0.7f));
+            var start = Button(root, "TAP TO START", new Vector2(0.5f, 0.195f), new Vector2(620, 90), WithAlpha(ShogiBeyondTheme.CyberPanel, 0.01f), () =>
             {
                 if (IsBannedOrMaintenance()) ShowGuard(false);
                 else if (string.IsNullOrWhiteSpace(_playerName)) ShowName();
                 else ShowMode();
             });
             var startText = start.GetComponentInChildren<Text>();
-            startText.color = ShogiBeyondTheme.Cream;
+            startText.color = ShogiBeyondTheme.RetroCream;
             startText.fontStyle = FontStyle.Bold;
+            startText.fontSize = 34;
+            DrawBottomNav(root, new[] { "\u304a\u77e5\u3089\u305b", "\u30c7\u30fc\u30bf\u5f15\u7d99\u304e", "\u8a2d\u5b9a" });
+        }
+
+        private void DrawCyberBackground(RectTransform root)
+        {
+            AstroBlock(root, new Vector2(0.5f, 0.5f), new Vector2(1120, 1980), ShogiBeyondTheme.CyberBlack, 0f, 0);
+            for (var i = 0; i < 34; i++)
+            {
+                var y = 0.05f + i * 0.028f;
+                AstroBlock(root, new Vector2(0.5f, y), new Vector2(1080, 2), WithAlpha(ShogiBeyondTheme.CyberBlue, i % 4 == 0 ? 0.2f : 0.08f), 0f, 0);
+            }
+
+            for (var i = 0; i < 18; i++)
+            {
+                var x = 0.06f + i * 0.052f;
+                AstroBlock(root, new Vector2(x, 0.52f), new Vector2(2, 1460), WithAlpha(ShogiBeyondTheme.CyberCyan, i % 3 == 0 ? 0.08f : 0.035f), 0f, 0);
+            }
+
+            DrawDotField(root, new Vector2(0.5f, 0.52f), new Vector2(980, 1500), WithAlpha(ShogiBeyondTheme.CyberCyan, 0.16f));
+            DrawCircuitBolts(root, ShogiBeyondTheme.CyberBlue, ShogiBeyondTheme.CyberViolet);
+        }
+
+        private void DrawCircuitBolts(RectTransform root, Color a, Color b)
+        {
+            var paths = new[]
+            {
+                new[] { new Vector2(0.08f, 0.78f), new Vector2(0.18f, 0.73f), new Vector2(0.2f, 0.66f), new Vector2(0.31f, 0.61f) },
+                new[] { new Vector2(0.92f, 0.77f), new Vector2(0.8f, 0.71f), new Vector2(0.75f, 0.64f), new Vector2(0.64f, 0.6f) },
+                new[] { new Vector2(0.08f, 0.37f), new Vector2(0.19f, 0.42f), new Vector2(0.31f, 0.39f), new Vector2(0.39f, 0.45f) },
+                new[] { new Vector2(0.92f, 0.34f), new Vector2(0.78f, 0.39f), new Vector2(0.69f, 0.35f), new Vector2(0.58f, 0.42f) }
+            };
+            for (var i = 0; i < paths.Length; i++)
+            {
+                var color = i % 2 == 0 ? a : b;
+                for (var p = 0; p < paths[i].Length - 1; p++)
+                    DrawGridLine(root, paths[i][p], paths[i][p + 1], color, 0.55f, 5f);
+            }
+        }
+
+        private void DrawNeonLogo(RectTransform root)
+        {
+            var shadow1 = Text(root, "SHOGI\nBEYOND", 100, new Vector2(0.5f, 0.765f), new Vector2(900, 260), ShogiBeyondTheme.CyberViolet);
+            shadow1.fontStyle = FontStyle.BoldAndItalic;
+            shadow1.alignment = TextAnchor.MiddleCenter;
+            var shadow2 = Text(root, "SHOGI\nBEYOND", 96, new Vector2(0.5f, 0.765f), new Vector2(900, 260), ShogiBeyondTheme.CyberCyan);
+            shadow2.fontStyle = FontStyle.BoldAndItalic;
+            shadow2.alignment = TextAnchor.MiddleCenter;
+            shadow2.GetComponent<RectTransform>().anchoredPosition = new Vector2(-8, -10);
+            var top = Text(root, "SHOGI\nBEYOND", 92, new Vector2(0.5f, 0.765f), new Vector2(900, 260), Color.white);
+            top.fontStyle = FontStyle.BoldAndItalic;
+            top.alignment = TextAnchor.MiddleCenter;
+            var outline = top.gameObject.AddComponent<Outline>();
+            outline.effectColor = ShogiBeyondTheme.CyberPink;
+            outline.effectDistance = new Vector2(3, -3);
+        }
+
+        private void DrawHologramPedestal(RectTransform root, Vector2 anchor, float width)
+        {
+            AstroBlock(root, anchor + new Vector2(0f, -0.065f), new Vector2(width, 68), WithAlpha(ShogiBeyondTheme.CyberBlue, 0.4f), 0f, 8);
+            AstroBlock(root, anchor + new Vector2(0f, -0.035f), new Vector2(width * 0.72f, 18), ShogiBeyondTheme.CyberCyan, 0f, 8);
+            AstroBlock(root, anchor + new Vector2(0f, -0.02f), new Vector2(width * 0.5f, 8), WithAlpha(Color.white, 0.85f), 0f, 5);
+            DrawOrbitCluster(root, anchor + new Vector2(0f, -0.04f), width * 0.9f, 4, WithAlpha(ShogiBeyondTheme.CyberViolet, 0.22f));
+        }
+
+        private void DrawCyberShogiPiece(Transform root, Vector2 anchor, Vector2 size, Color glow, string label)
+        {
+            var holder = new GameObject("CyberPiece").AddComponent<RectTransform>();
+            holder.SetParent(root, false);
+            holder.anchorMin = holder.anchorMax = anchor;
+            holder.sizeDelta = size;
+            holder.anchoredPosition = Vector2.zero;
+
+            UiBlock(holder, new Vector2(18, -24), size * 0.92f, WithAlpha(glow, 0.18f), 28);
+            UiBlock(holder, new Vector2(0, 0), size, WithAlpha(ShogiBeyondTheme.CyberCyan, 0.95f), 30);
+            UiBlock(holder, new Vector2(0, -12), size - new Vector2(34, 42), WithAlpha(ShogiBeyondTheme.CyberPanel, 0.96f), 22);
+            UiBlock(holder, new Vector2(0, size.y * 0.2f), new Vector2(size.x * 0.68f, 8), WithAlpha(Color.white, 0.7f), 4);
+            var mark = Text(holder, label, 126, new Vector2(0.5f, 0.5f), size - new Vector2(60, 80), glow);
+            mark.fontStyle = FontStyle.Bold;
+            var outline = mark.gameObject.AddComponent<Outline>();
+            outline.effectColor = WithAlpha(Color.white, 0.9f);
+            outline.effectDistance = new Vector2(2, -2);
+        }
+
+        private void DrawCyberMiniPiece(Transform root, Vector2 anchor, Vector2 size, Color glow, string label)
+        {
+            AstroBlock(root, anchor + new Vector2(0.004f, -0.004f), size + new Vector2(10, 10), WithAlpha(glow, 0.26f), 0f, 8);
+            AstroBlock(root, anchor, size, glow, 0f, 8);
+            AstroBlock(root, anchor, size - new Vector2(10, 12), WithAlpha(ShogiBeyondTheme.CyberPanel, 0.96f), 0f, 6);
+            var text = Text(root, label, Mathf.RoundToInt(size.y * 0.42f), anchor, size - new Vector2(8, 8), glow);
+            text.fontStyle = FontStyle.Bold;
+            text.raycastTarget = false;
+        }
+
+        private RectTransform CyberPanel(Transform root, string name, Vector2 anchor, Vector2 size)
+        {
+            var panel = LocalContainer(root, name, Vector2.zero, size);
+            panel.anchorMin = panel.anchorMax = anchor;
+            panel.anchoredPosition = Vector2.zero;
+            UiBlock(panel, new Vector2(10, -10), size + new Vector2(12, 12), WithAlpha(ShogiBeyondTheme.CyberBlue, 0.2f), 22);
+            UiBlock(panel, Vector2.zero, size, WithAlpha(ShogiBeyondTheme.CyberCyan, 0.92f), 20);
+            UiBlock(panel, Vector2.zero, size - new Vector2(6, 6), WithAlpha(ShogiBeyondTheme.CyberPanel, 0.94f), 18);
+            return panel;
+        }
+
+        private Button CyberButton(Transform root, string label, Vector2 anchor, Vector2 size, Color accent, Action action)
+        {
+            AstroBlock(root, anchor + new Vector2(0.006f, -0.004f), size + new Vector2(14, 14), WithAlpha(accent, 0.3f), 0f, 14);
+            AstroBlock(root, anchor, size + new Vector2(8, 8), accent, 0f, 12);
+            var button = Button(root, label, anchor, size, WithAlpha(ShogiBeyondTheme.CyberPanel, 0.88f), action);
+            var image = button.GetComponent<Image>();
+            image.sprite = RoundedSprite(12);
+            image.type = Image.Type.Sliced;
+            var text = button.GetComponentInChildren<Text>();
+            text.color = Color.white;
+            text.fontStyle = FontStyle.Bold;
+            text.fontSize = 32;
+            return button;
+        }
+
+        private void DrawBottomNav(RectTransform root, string[] labels)
+        {
+            var count = labels.Length;
+            var width = 255f;
+            for (var i = 0; i < count; i++)
+            {
+                var x = 0.18f + i * (0.64f / Mathf.Max(1, count - 1));
+                CyberButton(root, labels[i], new Vector2(x, 0.075f), new Vector2(width, 86), WithAlpha(ShogiBeyondTheme.CyberBlue, 0.7f), () => { });
+            }
         }
 
         private void DrawLayeredTitleLogo(RectTransform root)
@@ -830,14 +974,15 @@ namespace ShogiBeyond
 
         private void ShowName()
         {
-            var root = Panel("Name", ShogiBeyondTheme.SpaceNavy);
-            DrawAstroBackground(root);
-            DrawAstroPanel(root, new Vector2(0.5f, 0.57f), new Vector2(960, 560), ShogiBeyondTheme.RetroCream);
-            DrawOrbitCluster(root, new Vector2(0.5f, 0.62f), 310f, 5, WithAlpha(ShogiBeyondTheme.RetroCream, 0.24f));
-            DrawAstroHeader(root, "USER NAME", new Vector2(0.5f, 0.705f), new Vector2(720, 86));
-            var input = Input(root, string.IsNullOrWhiteSpace(_playerName) ? "" : _playerName, new Vector2(0.5f, 0.555f), new Vector2(760, 92));
-            var error = Text(root, "", 26, new Vector2(0.5f, 0.475f), new Vector2(760, 80), ShogiBeyondTheme.Coral);
-            AstroButton(root, "SAVE", new Vector2(0.5f, 0.39f), new Vector2(500, 92), ShogiBeyondTheme.AlertRed, ShogiBeyondTheme.RetroCream, () =>
+            var root = Panel("Name", ShogiBeyondTheme.CyberBlack);
+            DrawCyberBackground(root);
+            CyberPanel(root, "NamePanel", new Vector2(0.5f, 0.53f), new Vector2(960, 1260));
+            Text(root, "\u30e6\u30fc\u30b6\u30fc\u540d\u3092\u5165\u529b\u3057\u3066\u304f\u3060\u3055\u3044", 34, new Vector2(0.5f, 0.82f), new Vector2(850, 70), Color.white).fontStyle = FontStyle.Bold;
+            DrawCyberAvatar(root, new Vector2(0.5f, 0.66f), 250f, ShogiBeyondTheme.CyberCyan);
+            var input = Input(root, string.IsNullOrWhiteSpace(_playerName) ? "Player_0824" : _playerName, new Vector2(0.5f, 0.455f), new Vector2(760, 92));
+            var error = Text(root, "", 24, new Vector2(0.5f, 0.405f), new Vector2(760, 60), ShogiBeyondTheme.Coral);
+            Text(root, "\u203b\u5f8c\u304b\u3089\u5909\u66f4\u3067\u304d\u307e\u3059", 22, new Vector2(0.5f, 0.36f), new Vector2(760, 48), WithAlpha(Color.white, 0.78f));
+            CyberButton(root, "\u6c7a\u5b9a", new Vector2(0.5f, 0.245f), new Vector2(620, 110), ShogiBeyondTheme.CyberCyan, () =>
             {
                 var normalized = NormalizeName(input.text);
                 if (normalized.Length < 1)
@@ -850,7 +995,16 @@ namespace ShogiBeyond
                 PlayerPrefs.Save();
                 StartCoroutine(SupabaseSaveProfileThenShowMode());
             });
-            AstroButton(root, "TITLE", new Vector2(0.5f, 0.28f), new Vector2(330, 72), ShogiBeyondTheme.PanelBlue, ShogiBeyondTheme.Mint, ShowTitle);
+            CyberButton(root, "TITLE", new Vector2(0.5f, 0.13f), new Vector2(330, 72), ShogiBeyondTheme.CyberBlue, ShowTitle);
+        }
+
+        private void DrawCyberAvatar(Transform root, Vector2 anchor, float diameter, Color accent)
+        {
+            AstroCircle(root, anchor, new Vector2(diameter + 54, diameter + 54), WithAlpha(accent, 0.22f));
+            AstroCircle(root, anchor, new Vector2(diameter + 22, diameter + 22), WithAlpha(accent, 0.85f));
+            AstroCircle(root, anchor, new Vector2(diameter - 18, diameter - 18), WithAlpha(ShogiBeyondTheme.CyberPanel, 0.92f));
+            AstroCircle(root, anchor + new Vector2(0f, 0.036f), new Vector2(diameter * 0.28f, diameter * 0.28f), accent);
+            AstroCircle(root, anchor + new Vector2(0f, -0.04f), new Vector2(diameter * 0.58f, diameter * 0.36f), accent);
         }
 
         private static string NormalizeName(string value)
@@ -860,8 +1014,9 @@ namespace ShogiBeyond
 
         private void ShowMode()
         {
-            var root = Panel("Mode", ShogiBeyondTheme.SpaceNavy);
-            DrawRetroFutureGridBackground(root);
+            var root = Panel("Mode", ShogiBeyondTheme.CyberBlack);
+            _modeRoot = root;
+            DrawCyberBackground(root);
             var animateIntro = !_skipNextModeIntro;
             _skipNextModeIntro = false;
 
@@ -869,33 +1024,62 @@ namespace ShogiBeyond
             if (_modeDebugHideChrome)
                 return;
 
-            Text(root, AppBuild, 14, new Vector2(0.5f, 0.985f), new Vector2(900, 28), WithAlpha(ShogiBeyondTheme.RetroCream, 0.75f));
-            var titleWindow = DrawModeTitleWindow(root, new Vector2(0f, 0.93f), new Vector2(560, 92));
+            Text(root, AppBuild, 14, new Vector2(0.5f, 0.985f), new Vector2(900, 28), WithAlpha(ShogiBeyondTheme.CyberCyan, 0.75f));
+            DrawPlayerHud(root, new Vector2(0.24f, 0.925f), _playerName, "RANK 1", ShogiBeyondTheme.CyberCyan);
+            Text(root, "\u25c6 1250  \u2726 150", 28, new Vector2(0.69f, 0.925f), new Vector2(300, 54), ShogiBeyondTheme.Sun).fontStyle = FontStyle.Bold;
+            var titleWindow = DrawModeTitleWindow(root, new Vector2(0.5f, 0.83f), new Vector2(730, 92));
+            _modeTitleWindow = titleWindow;
             if (animateIntro) StartCoroutine(AnimateIntroPanel(titleWindow, new Vector2(-140, 0), 0f, 0.18f));
-            DrawHamburger(root, new Vector2(0.91f, 0.93f));
+            DrawHamburger(root, new Vector2(0.91f, 0.925f));
 
-            var modeFrame = DrawModeFrameLocal(root, new Vector2(0.5f, 0.53f), new Vector2(990, 960));
+            var modeFrame = CyberPanel(root, "ModeFrame", new Vector2(0.5f, 0.49f), new Vector2(930, 980));
+            _modeFrame = modeFrame;
             if (animateIntro) StartCoroutine(AnimateIntroPanel(modeFrame, new Vector2(180, 0), 0.03f, 0.2f));
 
-            var modeButtons = LocalContainer(modeFrame, "ModeButtons", Vector2.zero, new Vector2(900, 780));
-            ModeButton(modeButtons, "NORMAL SHOGI", new Vector2(-215, 230), ShogiBeyondTheme.AlertRed, animateIntro, 0.22f, () => StartCoroutine(ShowModeActionMenu(modeFrame, modeButtons, GameMode.Normal)));
-            ModeButton(modeButtons, "COST SHOGI", new Vector2(215, 230), ShogiBeyondTheme.RetroOrange, animateIntro, 0.36f, () => StartCoroutine(ShowModeActionMenu(modeFrame, modeButtons, GameMode.Cost)));
-            ModeButton(modeButtons, "MERGE SHOGI", new Vector2(-215, -30), ShogiBeyondTheme.PanelBlue, animateIntro, 0.3f, () => StartCoroutine(ShowModeActionMenu(modeFrame, modeButtons, GameMode.Merge)));
-            ModeButton(modeButtons, "GACHA SHOGI", new Vector2(215, -30), ShogiBeyondTheme.Mint, animateIntro, 0.48f, () => StartCoroutine(ShowModeActionMenu(modeFrame, modeButtons, GameMode.Gacha)));
-            ModeButton(modeButtons, "FRIEND ROOM", new Vector2(-215, -290), ShogiBeyondTheme.HotPink, animateIntro, 0.42f, () => StartCoroutine(ShowFriendInviteMenu(modeFrame, modeButtons)));
-            ModeButton(modeButtons, "CPU BATTLE", new Vector2(215, -290), ShogiBeyondTheme.Seafoam, animateIntro, 0.54f, () => Toast(root, "CPU Battle is shown in menu only."));
+            var modeButtons = LocalContainer(modeFrame, "ModeButtons", Vector2.zero, new Vector2(860, 860));
+            CyberModeCard(modeButtons, "\u30ce\u30fc\u30de\u30eb\u30e2\u30fc\u30c9", "\u901a\u5e38\u306e\u5c06\u68cb\u30eb\u30fc\u30eb\u3067\u5bfe\u6226\u3057\u307e\u3059", "\u2655", new Vector2(0, 295), ShogiBeyondTheme.CyberCyan, () => StartCoroutine(ShowModeActionMenu(modeFrame, modeButtons, GameMode.Normal)));
+            CyberModeCard(modeButtons, "\u30b3\u30b9\u30c8\u30e2\u30fc\u30c9", "\u30b3\u30b9\u30c8\u5185\u3067\u81ea\u7531\u306b\u99d2\u3092\u914d\u7f6e\uff01", "C", new Vector2(0, 145), ShogiBeyondTheme.CyberGreen, () => StartCoroutine(ShowModeActionMenu(modeFrame, modeButtons, GameMode.Cost)));
+            CyberModeCard(modeButtons, "\u30ac\u30c1\u30e3\u30e2\u30fc\u30c9", "\u521d\u671f\u914d\u7f6e\u304c\u30e9\u30f3\u30c0\u30e0\uff01", "\u25ce", new Vector2(0, -5), ShogiBeyondTheme.CyberViolet, () => StartCoroutine(ShowModeActionMenu(modeFrame, modeButtons, GameMode.Gacha)));
+            CyberModeCard(modeButtons, "\u5408\u4f53\u30e2\u30fc\u30c9", "\u99d2\u3092\u5408\u4f53\u3055\u305b\u3066\u5f37\u5316\uff01", "\u2699", new Vector2(0, -155), ShogiBeyondTheme.RetroOrange, () => StartCoroutine(ShowModeActionMenu(modeFrame, modeButtons, GameMode.Merge)));
+            CyberModeCard(modeButtons, "CPU\u5bfe\u6226", "CPU\u3068\u5bfe\u5c40\u3057\u307e\u3059", "\u25a3", new Vector2(0, -305), ShogiBeyondTheme.PanelBlue, () => Toast(root, "CPU Battle is shown in menu only."));
 
-            AstroButton(root, "ONLINE LOBBY", new Vector2(0.5f, 0.115f), new Vector2(720, 96), ShogiBeyondTheme.AlertRed, ShogiBeyondTheme.RetroCream, ShowOnline);
+            DrawBottomNav(root, new[] { "\u30db\u30fc\u30e0", "\u30d5\u30ec\u30f3\u30c9", "\u5bfe\u5c40\u5c65\u6b74", "\u30b7\u30e7\u30c3\u30d7", "\u8a2d\u5b9a" });
 
             if (_modeMenuOpen)
                 DrawModeMenu(root);
+        }
+
+        private void DrawPlayerHud(RectTransform root, Vector2 anchor, string name, string rank, Color accent)
+        {
+            CyberPanel(root, "PlayerHud", anchor, new Vector2(420, 105));
+            DrawCyberAvatar(root, anchor + new Vector2(-0.16f, 0f), 64f, accent);
+            Text(root, string.IsNullOrWhiteSpace(name) ? "Player_0824" : name, 24, anchor + new Vector2(0.02f, 0.018f), new Vector2(250, 35), Color.white).alignment = TextAnchor.MiddleLeft;
+            Text(root, rank, 20, anchor + new Vector2(0.02f, -0.012f), new Vector2(250, 30), WithAlpha(Color.white, 0.8f)).alignment = TextAnchor.MiddleLeft;
+            AstroBlock(root, anchor + new Vector2(0.07f, -0.037f), new Vector2(220, 8), WithAlpha(accent, 0.85f), 0f, 5);
+        }
+
+        private void CyberModeCard(Transform root, string title, string subtitle, string icon, Vector2 position, Color accent, Action action)
+        {
+            UiBlock(root, position + new Vector2(12, -12), new Vector2(805, 120), WithAlpha(accent, 0.22f), 12);
+            UiBlock(root, position, new Vector2(805, 120), accent, 12);
+            UiBlock(root, position, new Vector2(785, 104), WithAlpha(ShogiBeyondTheme.CyberPanel, 0.95f), 8);
+            var button = LocalButton(root, "", position, new Vector2(805, 120), WithAlpha(Color.clear, 0.01f), action);
+            var iconText = Text(root, icon, 58, new Vector2(0.5f, 0.5f), new Vector2(105, 95), accent);
+            iconText.GetComponent<RectTransform>().anchoredPosition = position + new Vector2(-315, 0);
+            iconText.fontStyle = FontStyle.Bold;
+            Text(root, title, 31, new Vector2(0.5f, 0.5f), new Vector2(520, 46), Color.white).GetComponent<RectTransform>().anchoredPosition = position + new Vector2(70, 20);
+            var sub = Text(root, subtitle, 20, new Vector2(0.5f, 0.5f), new Vector2(520, 40), WithAlpha(Color.white, 0.78f));
+            sub.GetComponent<RectTransform>().anchoredPosition = position + new Vector2(70, -28);
+            sub.alignment = TextAnchor.MiddleLeft;
+            button.transform.SetAsLastSibling();
         }
 
         private RectTransform DrawModeTitleWindow(RectTransform root, Vector2 anchor, Vector2 size)
         {
             var frame = new GameObject("ModeTitleWindow").AddComponent<RectTransform>();
             frame.SetParent(root, false);
-            frame.pivot = new Vector2(0f, 0.5f);
+            var leftAttached = anchor.x <= 0.01f;
+            frame.pivot = leftAttached ? new Vector2(0f, 0.5f) : new Vector2(0.5f, 0.5f);
             frame.anchorMin = frame.anchorMax = anchor;
             frame.sizeDelta = size;
             frame.anchoredPosition = Vector2.zero;
@@ -905,10 +1089,13 @@ namespace ShogiBeyond
             image.type = Image.Type.Simple;
             image.color = Color.white;
             image.raycastTarget = false;
-            var title = Text(frame, "SELECT MODE", 36, new Vector2(0f, 0.5f), new Vector2(size.x - 70, size.y - 20), ShogiBeyondTheme.RetroCream);
-            title.GetComponent<RectTransform>().pivot = new Vector2(0f, 0.5f);
-            title.GetComponent<RectTransform>().anchoredPosition = new Vector2(22f, 0f);
+            var title = Text(frame, "MODE SELECT", 40, leftAttached ? new Vector2(0f, 0.5f) : new Vector2(0.5f, 0.5f), new Vector2(size.x - 70, size.y - 20), ShogiBeyondTheme.CyberPink);
+            title.GetComponent<RectTransform>().pivot = leftAttached ? new Vector2(0f, 0.5f) : new Vector2(0.5f, 0.5f);
+            title.GetComponent<RectTransform>().anchoredPosition = leftAttached ? new Vector2(22f, 0f) : Vector2.zero;
             title.fontStyle = FontStyle.Bold;
+            var outline = title.gameObject.AddComponent<Outline>();
+            outline.effectColor = ShogiBeyondTheme.CyberCyan;
+            outline.effectDistance = new Vector2(2, -2);
             return frame;
         }
 
@@ -1082,7 +1269,7 @@ namespace ShogiBeyond
             var titleStart = titleWindow.anchoredPosition;
             var frameStart = modeFrame.anchoredPosition;
             var elapsed = 0f;
-            const float duration = 0.28f;
+            const float duration = 0.11f;
 
             while (elapsed < duration && titleWindow != null && modeFrame != null)
             {
@@ -1098,6 +1285,47 @@ namespace ShogiBeyond
             }
 
             if (next != null)
+                yield return next;
+        }
+
+        private void FadeInCurrentScreenFromBlack(float startAlpha = 0.92f, float duration = 0.18f)
+        {
+            StartCoroutine(FadeInCurrentScreenFromBlackRoutine(startAlpha, duration));
+        }
+
+        private System.Collections.IEnumerator FadeInCurrentScreenFromBlackRoutine(float startAlpha, float duration)
+        {
+            if (_canvas == null) yield break;
+            var overlay = new GameObject("ScreenBlackFade");
+            overlay.transform.SetParent(_canvas.transform, false);
+            var image = overlay.AddComponent<Image>();
+            image.color = new Color(0f, 0f, 0f, startAlpha);
+            image.raycastTarget = true;
+            var rt = overlay.GetComponent<RectTransform>();
+            rt.anchorMin = Vector2.zero;
+            rt.anchorMax = Vector2.one;
+            rt.offsetMin = Vector2.zero;
+            rt.offsetMax = Vector2.zero;
+            overlay.transform.SetAsLastSibling();
+
+            var elapsed = 0f;
+            while (elapsed < duration && image != null)
+            {
+                elapsed += Time.deltaTime;
+                var t = Mathf.Clamp01(elapsed / duration);
+                image.color = new Color(0f, 0f, 0f, Mathf.Lerp(startAlpha, 0f, t));
+                yield return null;
+            }
+
+            if (overlay != null)
+                Destroy(overlay);
+        }
+
+        private System.Collections.IEnumerator AnimateCurrentModeSelectionTransition(IEnumerator next)
+        {
+            if (_modeRoot != null && _modeTitleWindow != null && _modeFrame != null)
+                yield return AnimateModeSelectionTransition(_modeRoot, _modeTitleWindow, _modeFrame, next);
+            else if (next != null)
                 yield return next;
         }
 
@@ -1133,9 +1361,9 @@ namespace ShogiBeyond
             {
                 actions = new[]
                 {
-                    new ModeAction("RANDOM MATCH", accent, () => StartCoroutine(AnimateActionMenuExitRight(actionMenu, StartRandomMatchImmediate(GameMode.Cost, initialState)))),
-                    new ModeAction("CREATE ROOM", accent, () => StartCoroutine(AnimateActionMenuExitRight(actionMenu, StartRoomCreateImmediate(GameMode.Cost, initialState)))),
-                    new ModeAction("ENTER ROOM ID", accent, () => StartCoroutine(AnimateActionMenuExitRight(actionMenu, ShowRoomCodeEntryAfterMenuExit(mode)))),
+                    new ModeAction("RANDOM MATCH", accent, () => DrawRandomMatchConfirm(actionMenu, GameMode.Cost, initialState)),
+                    new ModeAction("CREATE ROOM", accent, () => DrawCreateRoomConfirm(actionMenu, GameMode.Cost, initialState)),
+                    new ModeAction("ENTER ROOM ID", accent, () => DrawRoomIdEntryModal(actionMenu)),
                     new ModeAction("BOARD SETUP", accent, () => StartCoroutine(AnimateActionMenuExitRight(actionMenu, ShowCostAfterMenuExit()))),
                     new ModeAction("BACK", ShogiBeyondTheme.PanelBlue, () => StartCoroutine(HideModeActionMenu(modeButtons, actionMenu)))
                 };
@@ -1144,9 +1372,9 @@ namespace ShogiBeyond
             {
                 actions = new[]
                 {
-                    new ModeAction("RANDOM MATCH", accent, () => StartCoroutine(AnimateActionMenuExitRight(actionMenu, StartRandomMatchImmediate(mode, initialState)))),
-                    new ModeAction("CREATE ROOM", accent, () => StartCoroutine(AnimateActionMenuExitRight(actionMenu, StartRoomCreateImmediate(mode, initialState)))),
-                    new ModeAction("ENTER ROOM ID", accent, () => StartCoroutine(AnimateActionMenuExitRight(actionMenu, ShowRoomCodeEntryAfterMenuExit(mode)))),
+                    new ModeAction("RANDOM MATCH", accent, () => DrawRandomMatchConfirm(actionMenu, mode, initialState)),
+                    new ModeAction("CREATE ROOM", accent, () => DrawCreateRoomConfirm(actionMenu, mode, initialState)),
+                    new ModeAction("ENTER ROOM ID", accent, () => DrawRoomIdEntryModal(actionMenu)),
                     new ModeAction("BACK", ShogiBeyondTheme.PanelBlue, () => StartCoroutine(HideModeActionMenu(modeButtons, actionMenu)))
                 };
             }
@@ -1217,24 +1445,26 @@ namespace ShogiBeyond
             for (var i = inviteMenu.childCount - 1; i >= 0; i--)
                 Destroy(inviteMenu.GetChild(i).gameObject);
 
-            const float titleHeight = 78f;
-            const float titleY = 300f;
-            const float listWidth = 690f;
-            const float listHeight = 410f;
-            const float listY = 35f;
-            const float backY = -300f;
-            var title = Text(inviteMenu, "FRIEND INVITES", 38, new Vector2(0.5f, 0.5f), new Vector2(720, titleHeight), ShogiBeyondTheme.RetroCream);
+            const float titleY = 330f;
+            const float listWidth = 730f;
+            const float listHeight = 520f;
+            const float listY = 20f;
+            const float backY = -340f;
+            var title = Text(inviteMenu, "\u30d5\u30ec\u30f3\u30c9\u30ea\u30b9\u30c8", 36, new Vector2(0.5f, 0.5f), new Vector2(720, 70), Color.white);
             title.GetComponent<RectTransform>().anchoredPosition = new Vector2(0f, titleY);
             title.fontStyle = FontStyle.Bold;
+            UiBlock(inviteMenu, new Vector2(-230f, titleY - 46f), new Vector2(220, 4), ShogiBeyondTheme.CyberCyan, 0);
+            Text(inviteMenu, "\u7533\u8acb\u4e2d", 24, new Vector2(0.5f, 0.5f), new Vector2(160, 50), WithAlpha(Color.white, 0.7f)).GetComponent<RectTransform>().anchoredPosition = new Vector2(90f, titleY);
+            Text(inviteMenu, "\u691c\u7d22", 24, new Vector2(0.5f, 0.5f), new Vector2(160, 50), WithAlpha(Color.white, 0.7f)).GetComponent<RectTransform>().anchoredPosition = new Vector2(300f, titleY);
 
             if (invites == null)
             {
-                Text(inviteMenu, "LOADING", 34, new Vector2(0.5f, 0.5f), new Vector2(listWidth, 90), ShogiBeyondTheme.RetroCream)
+                Text(inviteMenu, "LOADING", 34, new Vector2(0.5f, 0.5f), new Vector2(listWidth, 90), ShogiBeyondTheme.CyberCyan)
                     .GetComponent<RectTransform>().anchoredPosition = new Vector2(0f, listY);
             }
             else if (invites.Count == 0)
             {
-                Text(inviteMenu, "\u62db\u5f85\u304c\u3042\u308a\u307e\u305b\u3093", 34, new Vector2(0.5f, 0.5f), new Vector2(listWidth, 90), ShogiBeyondTheme.RetroCream)
+                Text(inviteMenu, "\u62db\u5f85\u304c\u3042\u308a\u307e\u305b\u3093", 34, new Vector2(0.5f, 0.5f), new Vector2(listWidth, 90), Color.white)
                     .GetComponent<RectTransform>().anchoredPosition = new Vector2(0f, listY);
             }
             else
@@ -1242,13 +1472,13 @@ namespace ShogiBeyond
                 DrawInviteScrollList(inviteMenu, invites, new Vector2(0f, listY), new Vector2(listWidth, listHeight));
             }
 
-            ModeActionButton(inviteMenu, "BACK", new Vector2(0, backY), ShogiBeyondTheme.PanelBlue, () => StartCoroutine(HideModeActionMenu(modeButtons, inviteMenu)));
+            ModeActionButton(inviteMenu, "BACK", new Vector2(0, backY), ShogiBeyondTheme.CyberBlue, () => StartCoroutine(HideModeActionMenu(modeButtons, inviteMenu)));
         }
 
         private void DrawInviteScrollList(Transform root, List<Dictionary<string, object>> invites, Vector2 position, Vector2 size)
         {
-            UiBlock(root, position, size + new Vector2(18, 18), ShogiBeyondTheme.RetroCream, 12);
-            UiBlock(root, position, size, ShogiBeyondTheme.DeepNavy, 8);
+            UiBlock(root, position, size + new Vector2(18, 18), WithAlpha(ShogiBeyondTheme.CyberCyan, 0.7f), 12);
+            UiBlock(root, position, size, WithAlpha(ShogiBeyondTheme.CyberPanel, 0.94f), 8);
 
             var viewport = LocalContainer(root, "InviteViewport", position, size - new Vector2(28, 28));
             viewport.gameObject.AddComponent<RectMask2D>();
@@ -1269,13 +1499,18 @@ namespace ShogiBeyond
                 var y = -rowHeight * 0.5f - i * (rowHeight + gap);
                 var roomId = ValueString(invite, "room_id");
                 var from = Shorten(ValueString(invite, "from_player_id"), 12);
-                UiBlock(content, new Vector2(0, y), new Vector2(content.sizeDelta.x - 8, rowHeight), ShogiBeyondTheme.RetroCream, 10);
-                UiBlock(content, new Vector2(-75, y), new Vector2(content.sizeDelta.x - 190, rowHeight - 20), ShogiBeyondTheme.SpaceNavy, 8);
-                Text(content, "FROM " + from, 21, new Vector2(0.5f, 0.5f), new Vector2(content.sizeDelta.x - 230, rowHeight - 22), ShogiBeyondTheme.RetroCream)
-                    .GetComponent<RectTransform>().anchoredPosition = new Vector2(-95, y);
+                UiBlock(content, new Vector2(0, y), new Vector2(content.sizeDelta.x - 8, rowHeight), WithAlpha(ShogiBeyondTheme.CyberBlue, 0.18f), 10);
+                var avatarColor = i % 2 == 0 ? ShogiBeyondTheme.CyberPink : ShogiBeyondTheme.CyberCyan;
+                var avatarPos = new Vector2(-content.sizeDelta.x * 0.5f + 55, y);
+                UiBlock(content, avatarPos, new Vector2(56, 56), avatarColor, 10);
+                UiBlock(content, avatarPos, new Vector2(42, 42), WithAlpha(ShogiBeyondTheme.CyberPanel, 0.95f), 8);
+                Text(content, "Rival_" + (7 + i) + "\nRANK " + (5 - i % 4), 21, new Vector2(0.5f, 0.5f), new Vector2(content.sizeDelta.x - 260, rowHeight - 14), Color.white)
+                    .GetComponent<RectTransform>().anchoredPosition = new Vector2(-78, y);
+                Text(content, i % 2 == 0 ? "\u30aa\u30f3\u30e9\u30a4\u30f3" : "\u30aa\u30d5\u30e9\u30a4\u30f3", 21, new Vector2(0.5f, 0.5f), new Vector2(150, rowHeight - 18), i % 2 == 0 ? ShogiBeyondTheme.CyberGreen : WithAlpha(Color.white, 0.75f))
+                    .GetComponent<RectTransform>().anchoredPosition = new Vector2(content.sizeDelta.x * 0.5f - 250, y);
                 var capturedRoomId = roomId;
                 var join = LocalButton(content, "JOIN", new Vector2(content.sizeDelta.x * 0.5f - 92, y), new Vector2(150, 58), WithAlpha(ShogiBeyondTheme.AlertRed, 0.01f), () => StartCoroutine(SupabaseJoinInviteRoom(capturedRoomId)));
-                UiBlock(content, new Vector2(content.sizeDelta.x * 0.5f - 92, y), new Vector2(150, 58), ShogiBeyondTheme.AlertRed, 8);
+                UiBlock(content, new Vector2(content.sizeDelta.x * 0.5f - 92, y), new Vector2(150, 58), WithAlpha(ShogiBeyondTheme.CyberBlue, 0.9f), 8);
                 var joinText = join.GetComponentInChildren<Text>();
                 joinText.color = ShogiBeyondTheme.RetroCream;
                 joinText.fontStyle = FontStyle.Bold;
@@ -1378,9 +1613,12 @@ namespace ShogiBeyond
         {
             const float titleHeight = 78f;
             const float titleToButtonsMargin = 32f;
-            const float buttonHeight = 82f;
-            const float gap = 10f;
-            var buttonsHeight = actions.Length * buttonHeight + Mathf.Max(0, actions.Length - 1) * gap;
+            var buttonSize = new Vector2(350f, 116f);
+            const int columns = 2;
+            const float columnGap = 18f;
+            const float rowGap = 18f;
+            var rows = Mathf.CeilToInt(actions.Length / (float)columns);
+            var buttonsHeight = rows * buttonSize.y + Mathf.Max(0, rows - 1) * rowGap;
             var contentHeight = titleHeight + titleToButtonsMargin + buttonsHeight;
             var titleY = contentHeight * 0.5f - titleHeight * 0.5f;
             var title = Text(root, titleText, 38, new Vector2(0.5f, 0.5f), new Vector2(720, titleHeight), ShogiBeyondTheme.RetroCream);
@@ -1388,12 +1626,196 @@ namespace ShogiBeyond
             titleRt.anchoredPosition = new Vector2(0f, titleY);
             title.fontStyle = FontStyle.Bold;
 
-            var firstButtonY = titleY - titleHeight * 0.5f - titleToButtonsMargin - buttonHeight * 0.5f;
+            var gridWidth = columns * buttonSize.x + (columns - 1) * columnGap;
+            var gridTopY = titleY - titleHeight * 0.5f - titleToButtonsMargin - buttonSize.y * 0.5f;
             for (var i = 0; i < actions.Length; i++)
             {
-                var y = firstButtonY - i * (buttonHeight + gap);
+                var row = i / columns;
+                var col = i % columns;
+                var x = -gridWidth * 0.5f + buttonSize.x * 0.5f + col * (buttonSize.x + columnGap);
+                var y = gridTopY - row * (buttonSize.y + rowGap);
                 var item = actions[i];
-                ModeActionButton(root, item.Label, new Vector2(0, y), item.Accent, item.Action);
+                ModeActionButton(root, item.Label, new Vector2(x, y), buttonSize, item.Accent, item.Action);
+            }
+        }
+
+        private void DrawRandomMatchConfirm(RectTransform actionMenu, GameMode mode, ShogiState initialState)
+        {
+            DrawActionModal(
+                actionMenu,
+                "RANDOM MATCH",
+                "\u3069\u3053\u304b\u306e\u8ab0\u304b\u3068\u30e9\u30f3\u30c0\u30e0\u3067\u30de\u30c3\u30c1\u30f3\u30b0\u3057\u307e\u3059\u3002\n\u30de\u30c3\u30c1\u30f3\u30b0\u3092\u958b\u59cb\u3057\u307e\u3059\u304b\uff1f",
+                "YES",
+                () => StartCoroutine(RunRandomMatchFromActionMenu(actionMenu, mode, initialState)),
+                true);
+        }
+
+        private void DrawCreateRoomConfirm(RectTransform actionMenu, GameMode mode, ShogiState initialState)
+        {
+            DrawActionModal(
+                actionMenu,
+                "CREATE ROOM",
+                "\u5bfe\u5c40\u306e\u90e8\u5c4b\u304c\u4f5c\u308c\u307e\u3059\u3002\n\u30eb\u30fc\u30e0ID\u3092\u5171\u6709\u3059\u308b\u3068\u3053\u3067\u3001\u53cb\u9054\u3068\u5bfe\u5c40\u3059\u308b\u3053\u3068\u304c\u3067\u304d\u307e\u3059\u3002\n\u90e8\u5c4b\u3092\u4f5c\u308a\u307e\u3059\u304b\uff1f",
+                "YES",
+                () => StartCoroutine(AnimateCurrentModeSelectionTransition(StartRoomCreateImmediate(mode, initialState))),
+                true);
+        }
+
+        private void DrawRoomIdEntryModal(RectTransform actionMenu)
+        {
+            var modal = DrawActionModal(
+                actionMenu,
+                "ENTER ROOM ID",
+                "\u30eb\u30fc\u30e0ID\u3092\u5165\u529b\u3059\u308b\u3053\u3068\u3067\u3001\u53cb\u9054\u306e\u90e8\u5c4b\u306b\u5165\u3063\u3066\u5bfe\u5c40\u3059\u308b\u3053\u3068\u304c\u3067\u304d\u307e\u3059\u3002",
+                "\u90e8\u5c4b\u306b\u5165\u308b",
+                null,
+                false);
+            var input = Input(modal, _lastRoomCode, new Vector2(0.5f, 0.43f), new Vector2(500, 70));
+            ModeActionButton(modal, "\u90e8\u5c4b\u306b\u5165\u308b", new Vector2(0, -125), new Vector2(420, 78), ShogiBeyondTheme.AlertRed, () =>
+            {
+                _lastRoomCode = NormalizeName(input.text).ToUpperInvariant();
+                StartCoroutine(AnimateCurrentModeSelectionTransition(StartJoinRoomImmediate(_lastRoomCode)));
+            });
+            ModeActionButton(modal, "BACK", new Vector2(0, -220), new Vector2(420, 78), ShogiBeyondTheme.PanelBlue, () => Destroy(modal.gameObject));
+        }
+
+        private RectTransform DrawActionModal(RectTransform actionMenu, string titleText, string bodyText, string yesLabel, Action yesAction, bool includeNo)
+        {
+            var existing = actionMenu.Find("ActionModal");
+            if (existing != null)
+                Destroy(existing.gameObject);
+
+            var modal = LocalContainer(actionMenu, "ActionModal", Vector2.zero, new Vector2(760, 610));
+            EnsureCanvasGroup(modal.gameObject).blocksRaycasts = true;
+            UiBlock(modal, new Vector2(10, -10), new Vector2(778, 628), ShogiBeyondTheme.Ink, 22);
+            UiBlock(modal, Vector2.zero, new Vector2(760, 610), ShogiBeyondTheme.RetroCream, 22);
+            UiBlock(modal, Vector2.zero, new Vector2(720, 570), ShogiBeyondTheme.DeepNavy, 16);
+            var title = Text(modal, titleText, 34, new Vector2(0.5f, 0.5f), new Vector2(650, 70), ShogiBeyondTheme.RetroCream);
+            title.GetComponent<RectTransform>().anchoredPosition = new Vector2(0, 205);
+            title.fontStyle = FontStyle.Bold;
+            var body = Text(modal, bodyText, 25, new Vector2(0.5f, 0.5f), new Vector2(620, 190), ShogiBeyondTheme.RetroCream);
+            body.GetComponent<RectTransform>().anchoredPosition = new Vector2(0, 70);
+            body.alignment = TextAnchor.MiddleCenter;
+
+            if (yesAction != null)
+                ModeActionButton(modal, yesLabel, new Vector2(includeNo ? -150 : 0, -210), new Vector2(includeNo ? 250 : 420, 78), ShogiBeyondTheme.AlertRed, yesAction);
+            if (includeNo)
+                ModeActionButton(modal, "NO", new Vector2(150, -210), new Vector2(250, 78), ShogiBeyondTheme.PanelBlue, () => Destroy(modal.gameObject));
+
+            return modal;
+        }
+
+        private void DrawMatchingStatus(RectTransform actionMenu, string message)
+        {
+            for (var i = actionMenu.childCount - 1; i >= 0; i--)
+                Destroy(actionMenu.GetChild(i).gameObject);
+
+            var title = Text(actionMenu, message, 40, new Vector2(0.5f, 0.5f), new Vector2(700, 90), ShogiBeyondTheme.RetroCream);
+            title.GetComponent<RectTransform>().anchoredPosition = new Vector2(0, 70);
+            title.fontStyle = FontStyle.Bold;
+            DrawLoadingBars(actionMenu, new Vector2(0, -35));
+        }
+
+        private void DrawLoadingBars(Transform root, Vector2 center)
+        {
+            for (var i = 0; i < 4; i++)
+            {
+                var color = i % 2 == 0 ? ShogiBeyondTheme.RetroCream : ShogiBeyondTheme.Mint;
+                UiBlock(root, center + new Vector2((i - 1.5f) * 70f, 0), new Vector2(46, 12), color, 6);
+            }
+        }
+
+        private System.Collections.IEnumerator RunRandomMatchFromActionMenu(RectTransform actionMenu, GameMode mode, ShogiState fallbackInitialState)
+        {
+            DrawMatchingStatus(actionMenu, "\u30de\u30c3\u30c1\u30f3\u30b0\u4e2d");
+            _selectedMode = mode;
+            _waitingForOpponent = true;
+            _waitingInRandomMatch = true;
+            _randomMatchActionMenu = actionMenu;
+            _supabaseLastRoomId = "";
+            _supabaseLastMatchId = "";
+            _lastRoomCode = "";
+            _supabaseMoveNumber = 0;
+
+            yield return SupabaseEnsureSignedIn();
+            if (_supabaseSession == null || string.IsNullOrEmpty(_supabaseSession.access_token))
+            {
+                DrawMatchingStatus(actionMenu, "SIGN IN FAILED");
+                yield break;
+            }
+
+            var modeName = ModeName(mode);
+            using (var request = JsonRequest(RandomMatchRoomsUrl(modeName), "GET", "", _supabaseSession.access_token))
+            {
+                yield return request.SendWebRequest();
+                if (IsSuccess(request))
+                {
+                    var rooms = MiniJson.Deserialize(request.downloadHandler.text) as List<object>;
+                    if (rooms != null && rooms.Count > 0)
+                    {
+                        var room = rooms[0] as Dictionary<string, object>;
+                        _lastRoomCode = ValueString(room, "code");
+                        var opponentName = "\u5bfe\u6226\u76f8\u624b";
+                        yield return LoadDisplayName(ValueString(room, "host_player_id"), value =>
+                        {
+                            if (!string.IsNullOrWhiteSpace(value))
+                                opponentName = value;
+                        });
+                        DrawMatchingStatus(actionMenu, opponentName + "\u3068\u30de\u30c3\u30c1\u30f3\u30b0\u3057\u307e\u3057\u305f");
+                        yield return new WaitForSeconds(0.85f);
+                        _waitingInRandomMatch = false;
+                        _randomMatchActionMenu = null;
+                        yield return AnimateCurrentModeSelectionTransition(SupabaseJoinRoomByCode(_lastRoomCode, true));
+                        if (!string.IsNullOrEmpty(_supabaseLastMatchId))
+                            FadeInCurrentScreenFromBlack();
+                        else if (actionMenu != null)
+                            DrawMatchingStatus(actionMenu, "MATCHING FAILED");
+                        yield break;
+                    }
+                }
+            }
+
+            yield return SupabaseCreateOnlineMatch(mode, "waiting", fallbackInitialState, "random");
+            if (_supabaseStatus.StartsWith("Created", StringComparison.Ordinal))
+            {
+                _waitingForOpponent = true;
+                _waitingInRandomMatch = true;
+                _randomMatchActionMenu = actionMenu;
+                _supabaseStatus = "\u30de\u30c3\u30c1\u30f3\u30b0\u4e2d";
+                StartRealtimeSubscription(_supabaseLastMatchId);
+                DrawMatchingStatus(actionMenu, "\u30de\u30c3\u30c1\u30f3\u30b0\u4e2d");
+            }
+            else
+            {
+                DrawMatchingStatus(actionMenu, "MATCHING FAILED");
+            }
+        }
+
+        private System.Collections.IEnumerator RunJoinRoomFromActionMenu(RectTransform actionMenu, string code)
+        {
+            DrawMatchingStatus(actionMenu, "JOINING ROOM");
+            yield return SupabaseJoinRoomByCode(code, true);
+            if (actionMenu != null)
+                DrawMatchingStatus(actionMenu, "JOIN FAILED");
+        }
+
+        private System.Collections.IEnumerator StartJoinRoomImmediate(string code)
+        {
+            _waitingForOpponent = false;
+            _waitingInRandomMatch = false;
+            _randomMatchActionMenu = null;
+            _lastRoomCode = NormalizeName(code).ToUpperInvariant();
+            _supabaseLastRoomId = "";
+            _supabaseLastMatchId = "";
+            _supabaseStatus = "Joining room " + _lastRoomCode + "...";
+            ShowWaitingRoom();
+            FadeInCurrentScreenFromBlack();
+
+            yield return SupabaseJoinRoomByCode(_lastRoomCode, true);
+            if (string.IsNullOrEmpty(_supabaseLastMatchId))
+            {
+                _supabaseStatus = "Join failed. Please check the room ID.";
+                ShowWaitingRoom();
             }
         }
 
@@ -1430,14 +1852,19 @@ namespace ShogiBeyond
 
         private void ModeActionButton(Transform root, string label, Vector2 position, Color accent, Action action)
         {
-            UiBlock(root, position, new Vector2(560, 82), ShogiBeyondTheme.RetroCream, 14);
-            UiBlock(root, position, new Vector2(536, 58), ShogiBeyondTheme.DeepNavy, 10);
-            var button = LocalButton(root, label, position, new Vector2(560, 82), WithAlpha(ShogiBeyondTheme.DeepNavy, 0.01f), action);
+            ModeActionButton(root, label, position, new Vector2(560, 82), accent, action);
+        }
+
+        private void ModeActionButton(Transform root, string label, Vector2 position, Vector2 size, Color accent, Action action)
+        {
+            UiBlock(root, position, size, ShogiBeyondTheme.RetroCream, 14);
+            UiBlock(root, position, size - new Vector2(24, 24), ShogiBeyondTheme.DeepNavy, 10);
+            var button = LocalButton(root, label, position, size, WithAlpha(ShogiBeyondTheme.DeepNavy, 0.01f), action);
             var text = button.GetComponentInChildren<Text>();
             text.color = ShogiBeyondTheme.RetroCream;
             text.fontStyle = FontStyle.Bold;
-            text.fontSize = 26;
-            UiBlock(root, position + new Vector2(-248, 0), new Vector2(12, 42), accent, 4);
+            text.fontSize = 25;
+            UiBlock(root, position + new Vector2(-size.x * 0.5f + 24, 0), new Vector2(12, size.y - 42), accent, 4);
         }
 
         private ShogiState InitialStateForModeAction(GameMode mode)
@@ -1663,20 +2090,30 @@ namespace ShogiBeyond
 
         private void ShowRoomCodeEntry(GameMode mode)
         {
-            var root = Panel("RoomCodeEntry", ShogiBeyondTheme.SpaceNavy);
-            DrawRetroFutureGridBackground(root);
-            Text(root, AppBuild, 14, new Vector2(0.5f, 0.985f), new Vector2(900, 28), WithAlpha(ShogiBeyondTheme.RetroCream, 0.75f));
-            DrawAstroPanel(root, new Vector2(0.5f, 0.55f), new Vector2(920, 560), ShogiBeyondTheme.RetroCream);
-            DrawAstroHeader(root, "ENTER ROOM ID", new Vector2(0.5f, 0.69f), new Vector2(720, 86));
-            Text(root, ModeName(mode).ToUpperInvariant(), 26, new Vector2(0.5f, 0.62f), new Vector2(760, 56), ShogiBeyondTheme.RetroCream);
-            var input = Input(root, _lastRoomCode, new Vector2(0.5f, 0.52f), new Vector2(660, 86));
-            Text(root, _supabaseStatus, 22, new Vector2(0.5f, 0.43f), new Vector2(760, 76), WithAlpha(ShogiBeyondTheme.Mint, 0.95f));
-            AstroButton(root, "JOIN", new Vector2(0.5f, 0.34f), new Vector2(520, 82), ShogiBeyondTheme.AlertRed, ShogiBeyondTheme.RetroCream, () =>
+            var root = Panel("RoomCodeEntry", ShogiBeyondTheme.CyberBlack);
+            DrawCyberBackground(root);
+            CyberPanel(root, "RoomEntryPanel", new Vector2(0.5f, 0.52f), new Vector2(960, 1240));
+            Text(root, "\u30eb\u30fc\u30e0\u306b\u5165\u5ba4", 48, new Vector2(0.5f, 0.82f), new Vector2(800, 86), Color.white).fontStyle = FontStyle.Bold;
+            DrawDoorIcon(root, new Vector2(0.5f, 0.62f), ShogiBeyondTheme.CyberCyan);
+            Text(root, "\u30eb\u30fc\u30e0ID\u3092\u5165\u529b\u3057\u3066\u304f\u3060\u3055\u3044", 28, new Vector2(0.5f, 0.48f), new Vector2(780, 60), Color.white);
+            var input = Input(root, _lastRoomCode, new Vector2(0.5f, 0.405f), new Vector2(760, 92));
+            Text(root, _supabaseStatus, 22, new Vector2(0.5f, 0.34f), new Vector2(780, 76), WithAlpha(ShogiBeyondTheme.CyberGreen, 0.95f));
+            CyberButton(root, "\u5165\u5ba4\u3059\u308b", new Vector2(0.5f, 0.245f), new Vector2(700, 104), ShogiBeyondTheme.CyberViolet, () =>
             {
                 _lastRoomCode = NormalizeName(input.text).ToUpperInvariant();
                 StartCoroutine(SupabaseJoinRoomByCode(_lastRoomCode));
             });
-            AstroButton(root, "BACK", new Vector2(0.5f, 0.25f), new Vector2(360, 70), ShogiBeyondTheme.PanelBlue, ShogiBeyondTheme.RetroCream, ShowMode);
+            CyberButton(root, "\u6700\u8fd1\u306e\u30eb\u30fc\u30e0\u5c65\u6b74", new Vector2(0.5f, 0.145f), new Vector2(700, 78), ShogiBeyondTheme.CyberBlue, () => { });
+            CyberButton(root, "BACK", new Vector2(0.5f, 0.065f), new Vector2(360, 64), ShogiBeyondTheme.CyberBlue, ShowMode);
+        }
+
+        private void DrawDoorIcon(RectTransform root, Vector2 anchor, Color accent)
+        {
+            DrawOrbitCluster(root, anchor, 320f, 4, WithAlpha(accent, 0.25f));
+            AstroBlock(root, anchor + new Vector2(-0.025f, 0f), new Vector2(120, 230), WithAlpha(accent, 0.95f), 0f, 10);
+            AstroBlock(root, anchor + new Vector2(0.015f, 0f), new Vector2(120, 210), WithAlpha(ShogiBeyondTheme.CyberPanel, 0.98f), -6f, 8);
+            AstroBlock(root, anchor + new Vector2(0.075f, -0.01f), new Vector2(10, 10), Color.white, 0f, 5);
+            AstroBlock(root, anchor + new Vector2(0f, -0.07f), new Vector2(250, 14), WithAlpha(accent, 0.8f), 0f, 7);
         }
 
         private RectTransform DrawModeFrameLocal(RectTransform root, Vector2 anchor, Vector2 size)
@@ -2051,24 +2488,24 @@ namespace ShogiBeyond
         private void ShowCost()
         {
             _selectedMode = GameMode.Cost;
-            var root = Panel("Cost", ShogiBeyondTheme.SpaceNavy);
-            DrawAstroBackground(root);
-            DrawAstroPanel(root, new Vector2(0.5f, 0.56f), new Vector2(980, 1180), ShogiBeyondTheme.RetroCream);
-            DrawAstroHeader(root, "COST SETUP", new Vector2(0.5f, 0.91f), new Vector2(760, 80));
+            var root = Panel("Cost", ShogiBeyondTheme.CyberBlack);
+            DrawCyberBackground(root);
+            CyberPanel(root, "CostPanel", new Vector2(0.5f, 0.53f), new Vector2(1010, 1450));
             var cost = CostTotal();
-            Text(root, "Cost " + cost + " / 39", 32, new Vector2(0.5f, 0.85f), new Vector2(700, 58), cost <= 39 ? ShogiBeyondTheme.RetroCream : ShogiBeyondTheme.Coral);
+            Text(root, "COST", 24, new Vector2(0.115f, 0.88f), new Vector2(160, 36), ShogiBeyondTheme.CyberCyan).alignment = TextAnchor.MiddleLeft;
+            Text(root, cost + " / 39", 54, new Vector2(0.13f, 0.845f), new Vector2(220, 70), cost <= 39 ? Color.white : ShogiBeyondTheme.Coral).fontStyle = FontStyle.Bold;
+            Text(root, "\u914d\u7f6e\u3059\u308b\u99d2\u3092\u9078\u3093\u3067\u304f\u3060\u3055\u3044", 25, new Vector2(0.55f, 0.875f), new Vector2(590, 50), Color.white);
+            CyberButton(root, "\u30ea\u30bb\u30c3\u30c8", new Vector2(0.86f, 0.88f), new Vector2(170, 58), ShogiBeyondTheme.CyberBlue, () => { Array.Clear(_costSetup, 0, _costSetup.Length); ShowCost(); });
             DrawCostEditor(root);
-            AstroButton(root, "CLEAR", new Vector2(0.25f, 0.15f), new Vector2(240, 70), ShogiBeyondTheme.PanelBlue, ShogiBeyondTheme.Mint, () => { Array.Clear(_costSetup, 0, _costSetup.Length); ShowCost(); });
-            AstroButton(root, "SAVE", new Vector2(0.5f, 0.15f), new Vector2(260, 70), ShogiBeyondTheme.PanelBlue, ShogiBeyondTheme.Sun, SaveCostFavorite);
-            AstroButton(root, "START", new Vector2(0.75f, 0.15f), new Vector2(240, 70), cost <= 39 ? ShogiBeyondTheme.AlertRed : ShogiBeyondTheme.PanelBlue, ShogiBeyondTheme.RetroCream, () =>
+            CyberButton(root, "\u30e9\u30f3\u30c0\u30e0\u914d\u7f6e", new Vector2(0.28f, 0.13f), new Vector2(310, 82), ShogiBeyondTheme.CyberBlue, () => { });
+            CyberButton(root, "\u6c7a\u5b9a", new Vector2(0.68f, 0.13f), new Vector2(500, 92), cost <= 39 ? ShogiBeyondTheme.CyberCyan : ShogiBeyondTheme.PanelBlue, () =>
             {
                 if (CostTotal() <= 39)
                 {
                     StartCoroutine(StartOnlineMode(GameMode.Cost, ShogiState.CreateCost(_costSetup)));
                 }
             });
-            AstroButton(root, "LOAD FAVORITE", new Vector2(0.5f, 0.085f), new Vector2(430, 58), ShogiBeyondTheme.PanelBlue, ShogiBeyondTheme.RetroOrange, LoadCostFavorite);
-            Back(root);
+            CyberButton(root, "BACK", new Vector2(0.16f, 0.055f), new Vector2(260, 64), ShogiBeyondTheme.CyberBlue, ShowMode);
         }
 
         private void DrawCostEditor(RectTransform root)
@@ -2077,24 +2514,30 @@ namespace ShogiBeyond
             for (var i = 0; i < pieces.Length; i++)
             {
                 var kind = pieces[i];
-                Button(root, PieceLabel(kind) + "\n" + _costs[kind], new Vector2(0.14f + i * 0.12f, 0.76f), new Vector2(105, 78), Color.white, () =>
+                var y = 0.77f - i * 0.067f;
+                DrawCyberMiniPiece(root, new Vector2(0.12f, y), new Vector2(58, 70), ShogiBeyondTheme.CyberCyan, PieceLabel(kind));
+                Text(root, _costs[kind].ToString(), 28, new Vector2(0.205f, y), new Vector2(70, 50), Color.white).fontStyle = FontStyle.Bold;
+                Button(root, "", new Vector2(0.155f, y), new Vector2(180, 66), WithAlpha(Color.clear, 0.01f), () =>
                 {
                     PlayerPrefs.SetString("cost_selected_piece", kind.ToString());
                 });
             }
 
-            var size = 76f;
+            DrawCyberSetupBoard(root, new Vector2(0.62f, 0.55f), 660f);
+            var size = 62f;
             for (var row = 0; row < 3; row++)
             {
                 for (var x = 0; x < 9; x++)
                 {
-                    var cx = 0.1f + x * 0.1f;
-                    var cy = 0.62f - row * 0.09f;
+                    var cx = 0.315f + x * 0.068f;
+                    var cy = 0.315f + row * 0.067f;
                     var px = x;
                     var py = row;
                     var fixedKing = px == 4 && py == 2;
                     var label = fixedKing ? "K" : (_costSetup[px, py].HasValue ? PieceLabel(_costSetup[px, py].Value) : "");
-                    Button(root, label, new Vector2(cx, cy), new Vector2(size, size), fixedKing ? new Color(1f, 0.8f, 0.25f) : new Color(0.16f, 0.16f, 0.16f), () =>
+                    if (!string.IsNullOrEmpty(label))
+                        DrawCyberMiniPiece(root, new Vector2(cx, cy), new Vector2(size, size + 12), fixedKing ? ShogiBeyondTheme.CyberPink : ShogiBeyondTheme.CyberCyan, label);
+                    Button(root, "", new Vector2(cx, cy), new Vector2(size, size), WithAlpha(Color.clear, 0.01f), () =>
                     {
                         if (fixedKing) return;
                         var selected = PlayerPrefs.GetString("cost_selected_piece", PieceKind.Pawn.ToString());
@@ -2103,6 +2546,22 @@ namespace ShogiBeyond
                         ShowCost();
                     });
                 }
+            }
+        }
+
+        private void DrawCyberSetupBoard(RectTransform root, Vector2 anchor, float boardSize)
+        {
+            AstroBlock(root, anchor, new Vector2(boardSize + 28, boardSize + 28), WithAlpha(ShogiBeyondTheme.CyberCyan, 0.3f), 0f, 18);
+            AstroBlock(root, anchor, new Vector2(boardSize, boardSize), WithAlpha(ShogiBeyondTheme.CyberPanel, 0.92f), 0f, 12);
+            var left = anchor.x - boardSize / 2160f;
+            var right = anchor.x + boardSize / 2160f;
+            var bottom = anchor.y - boardSize / 3840f;
+            var top = anchor.y + boardSize / 3840f;
+            for (var i = 0; i <= 9; i++)
+            {
+                var p = i / 9f;
+                DrawGridLine(root, new Vector2(Mathf.Lerp(left, right, p), bottom), new Vector2(Mathf.Lerp(left, right, p), top), ShogiBeyondTheme.CyberCyan, 0.65f, 2f);
+                DrawGridLine(root, new Vector2(left, Mathf.Lerp(bottom, top, p)), new Vector2(right, Mathf.Lerp(bottom, top, p)), ShogiBeyondTheme.CyberCyan, 0.65f, 2f);
             }
         }
 
@@ -2333,7 +2792,7 @@ namespace ShogiBeyond
             ShowOnline();
         }
 
-        private System.Collections.IEnumerator SupabaseCreateOnlineMatch(GameMode mode, string status = "started", ShogiState initialState = null)
+        private System.Collections.IEnumerator SupabaseCreateOnlineMatch(GameMode mode, string status = "started", ShogiState initialState = null, string matchType = "private")
         {
             _supabaseStatus = "Creating room...";
 
@@ -2346,6 +2805,7 @@ namespace ShogiBeyond
                 + JsonPair("id", roomId) + ","
                 + JsonPair("code", code) + ","
                 + JsonPair("mode", modeName) + ","
+                + JsonPair("match_type", matchType) + ","
                 + JsonPair("status", status) + ","
                 + JsonPair("host_player_id", _supabaseSession.user.id) + ","
                 + JsonPair("created_at", now) + ","
@@ -2434,7 +2894,7 @@ namespace ShogiBeyond
             if (!string.IsNullOrWhiteSpace(_playerName))
                 yield return SupabaseUpsertProfile();
 
-            yield return SupabaseCreateOnlineMatch(mode, "waiting", initialState);
+            yield return SupabaseCreateOnlineMatch(mode, "waiting", initialState, "private");
 
             if (_supabaseStatus.StartsWith("Created", StringComparison.Ordinal))
             {
@@ -2453,12 +2913,15 @@ namespace ShogiBeyond
         {
             _selectedMode = mode;
             _waitingForOpponent = true;
+            _waitingInRandomMatch = false;
+            _randomMatchActionMenu = null;
             _supabaseLastRoomId = "";
             _supabaseLastMatchId = "";
             _lastRoomCode = "";
             _supabaseMoveNumber = 0;
             _supabaseStatus = "Creating " + ModeName(mode) + " room...";
             ShowWaitingRoom();
+            FadeInCurrentScreenFromBlack();
 
             yield return SupabaseEnsureSignedIn();
             if (_supabaseSession == null || string.IsNullOrEmpty(_supabaseSession.access_token))
@@ -2478,7 +2941,7 @@ namespace ShogiBeyond
 
             _supabaseStatus = "Creating room...";
             ShowWaitingRoom();
-            yield return SupabaseCreateOnlineMatch(mode, "waiting", initialState);
+            yield return SupabaseCreateOnlineMatch(mode, "waiting", initialState, "private");
 
             if (_supabaseStatus.StartsWith("Created", StringComparison.Ordinal))
             {
@@ -2493,16 +2956,52 @@ namespace ShogiBeyond
             ShowWaitingRoom();
         }
 
+        private string RandomMatchRoomsUrl(string modeName)
+        {
+            return RestUrl("rooms")
+                + "?status=eq.waiting"
+                + "&match_type=eq.random"
+                + "&mode=eq." + UnityWebRequest.EscapeURL(modeName)
+                + "&select=*"
+                + "&order=created_at.asc"
+                + "&limit=1";
+        }
+
+        private System.Collections.IEnumerator LoadDisplayName(string playerId, Action<string> onLoaded)
+        {
+            if (string.IsNullOrWhiteSpace(playerId) || _supabaseSession == null || string.IsNullOrEmpty(_supabaseSession.access_token))
+            {
+                onLoaded?.Invoke("");
+                yield break;
+            }
+
+            using (var request = JsonRequest(RestUrl("profiles") + "?id=eq." + UnityWebRequest.EscapeURL(playerId) + "&select=display_name&limit=1", "GET", "", _supabaseSession.access_token))
+            {
+                yield return request.SendWebRequest();
+                if (!IsSuccess(request))
+                {
+                    onLoaded?.Invoke("");
+                    yield break;
+                }
+
+                var rows = MiniJson.Deserialize(request.downloadHandler.text) as List<object>;
+                var row = rows != null && rows.Count > 0 ? rows[0] as Dictionary<string, object> : null;
+                onLoaded?.Invoke(ValueString(row, "display_name"));
+            }
+        }
+
         private System.Collections.IEnumerator StartRandomMatchImmediate(GameMode mode, ShogiState fallbackInitialState = null)
         {
             _selectedMode = mode;
             _waitingForOpponent = true;
+            _waitingInRandomMatch = true;
             _supabaseLastRoomId = "";
             _supabaseLastMatchId = "";
             _lastRoomCode = "";
             _supabaseMoveNumber = 0;
             _supabaseStatus = "Searching " + ModeName(mode) + " match...";
             ShowWaitingRoom();
+            FadeInCurrentScreenFromBlack();
 
             yield return SupabaseEnsureSignedIn();
             if (_supabaseSession == null || string.IsNullOrEmpty(_supabaseSession.access_token))
@@ -2514,7 +3013,7 @@ namespace ShogiBeyond
             }
 
             var modeName = ModeName(mode);
-            using (var request = JsonRequest(RestUrl("rooms") + "?status=eq.waiting&mode=eq." + UnityWebRequest.EscapeURL(modeName) + "&select=*&order=created_at.asc&limit=1", "GET", "", _supabaseSession.access_token))
+            using (var request = JsonRequest(RandomMatchRoomsUrl(modeName), "GET", "", _supabaseSession.access_token))
             {
                 yield return request.SendWebRequest();
                 if (IsSuccess(request))
@@ -2524,8 +3023,15 @@ namespace ShogiBeyond
                     {
                         var room = rooms[0] as Dictionary<string, object>;
                         _lastRoomCode = ValueString(room, "code");
-                        _supabaseStatus = "Match found. Joining room...";
+                        var opponentName = "\u5bfe\u6226\u76f8\u624b";
+                        yield return LoadDisplayName(ValueString(room, "host_player_id"), value =>
+                        {
+                            if (!string.IsNullOrWhiteSpace(value))
+                                opponentName = value;
+                        });
+                        _supabaseStatus = opponentName + "\u3068\u30de\u30c3\u30c1\u30f3\u30b0\u3057\u307e\u3057\u305f";
                         ShowWaitingRoom();
+                        yield return new WaitForSeconds(0.85f);
                         yield return SupabaseJoinRoomByCode(_lastRoomCode);
                         yield break;
                     }
@@ -2534,7 +3040,7 @@ namespace ShogiBeyond
 
             _supabaseStatus = "No waiting room found. Creating room...";
             ShowWaitingRoom();
-            yield return SupabaseCreateOnlineMatch(mode, "waiting", fallbackInitialState);
+            yield return SupabaseCreateOnlineMatch(mode, "waiting", fallbackInitialState, "random");
             if (_supabaseStatus.StartsWith("Created", StringComparison.Ordinal))
             {
                 _waitingForOpponent = true;
@@ -2636,24 +3142,24 @@ namespace ShogiBeyond
             }
         }
 
-        private System.Collections.IEnumerator SupabaseJoinRoomByCode(string code)
+        private System.Collections.IEnumerator SupabaseJoinRoomByCode(string code, bool suppressOnlineUi = false)
         {
             if (string.IsNullOrWhiteSpace(code))
             {
                 _supabaseStatus = "Enter a room code.";
-                ShowOnline();
+                if (!suppressOnlineUi) ShowOnline();
                 yield break;
             }
 
             yield return SupabaseEnsureSignedIn();
             if (_supabaseSession == null || string.IsNullOrEmpty(_supabaseSession.access_token))
             {
-                ShowOnline();
+                if (!suppressOnlineUi) ShowOnline();
                 yield break;
             }
 
             _supabaseStatus = "Joining room " + code + "...";
-            ShowOnline();
+            if (!suppressOnlineUi) ShowOnline();
 
             using (var roomRequest = JsonRequest(RestUrl("rooms") + "?code=eq." + UnityWebRequest.EscapeURL(code) + "&select=*&limit=1", "GET", "", _supabaseSession.access_token))
             {
@@ -2661,7 +3167,7 @@ namespace ShogiBeyond
                 if (!IsSuccess(roomRequest))
                 {
                     _supabaseStatus = "Find room failed: " + ResponseSummary(roomRequest);
-                    ShowOnline();
+                    if (!suppressOnlineUi) ShowOnline();
                     yield break;
                 }
 
@@ -2669,7 +3175,7 @@ namespace ShogiBeyond
                 if (rooms == null || rooms.Count == 0)
                 {
                     _supabaseStatus = "Room not found: " + code;
-                    ShowOnline();
+                    if (!suppressOnlineUi) ShowOnline();
                     yield break;
                 }
 
@@ -2683,7 +3189,7 @@ namespace ShogiBeyond
                     if (!IsSuccess(matchRequest))
                     {
                         _supabaseStatus = "Find match failed: " + ResponseSummary(matchRequest);
-                        ShowOnline();
+                        if (!suppressOnlineUi) ShowOnline();
                         yield break;
                     }
 
@@ -2691,7 +3197,7 @@ namespace ShogiBeyond
                     if (matches == null || matches.Count == 0)
                     {
                         _supabaseStatus = "Room has no match yet.";
-                        ShowOnline();
+                        if (!suppressOnlineUi) ShowOnline();
                         yield break;
                     }
 
@@ -2712,7 +3218,7 @@ namespace ShogiBeyond
                         if (!IsSuccess(playerRequest) && !ResponseSummary(playerRequest).Contains("duplicate"))
                         {
                             _supabaseStatus = "Join match failed: " + ResponseSummary(playerRequest);
-                            ShowOnline();
+                            if (!suppressOnlineUi) ShowOnline();
                             yield break;
                         }
                     }
@@ -2746,7 +3252,7 @@ namespace ShogiBeyond
             _supabaseStatus = "Searching waiting " + modeName + " room...";
             ShowOnline();
 
-            using (var request = JsonRequest(RestUrl("rooms") + "?status=eq.waiting&mode=eq." + UnityWebRequest.EscapeURL(modeName) + "&select=*&order=created_at.asc&limit=1", "GET", "", _supabaseSession.access_token))
+            using (var request = JsonRequest(RandomMatchRoomsUrl(modeName), "GET", "", _supabaseSession.access_token))
             {
                 yield return request.SendWebRequest();
                 if (IsSuccess(request))
@@ -2769,7 +3275,7 @@ namespace ShogiBeyond
                 yield break;
             }
 
-            yield return SupabaseCreateOnlineMatch(mode, "waiting");
+            yield return SupabaseCreateOnlineMatch(mode, "waiting", null, "random");
             if (_supabaseStatus.StartsWith("Created", StringComparison.Ordinal))
             {
                 _waitingForOpponent = true;
@@ -3193,14 +3699,8 @@ namespace ShogiBeyond
             {
                 if (status == "started" || status == "ready")
                 {
-                    _waitingForOpponent = false;
-                    _selectedMode = mode;
-                    _supabaseMoveNumber = serverMoveNumber;
-                    StartGame(mode);
-                    _gameStatus = "Opponent joined. Turn: " + _game.Turn;
                     var state = record.ContainsKey("authoritative_state") ? record["authoritative_state"] as Dictionary<string, object> : null;
-                    TryApplyAuthoritativeState(state);
-                    ShowGame();
+                    StartCoroutine(ShowMatchedThenOpenGame(matchId, mode, serverMoveNumber, state));
                 }
                 else
                 {
@@ -3215,6 +3715,59 @@ namespace ShogiBeyond
             _supabaseMoveNumber = serverMoveNumber;
             _gameStatus = _game.GameOver ? "Game over." : "Realtime synced. Turn: " + _game.Turn;
             ShowGame();
+        }
+
+        private System.Collections.IEnumerator ShowMatchedThenOpenGame(string matchId, GameMode mode, int serverMoveNumber, Dictionary<string, object> authoritativeState)
+        {
+            _waitingForOpponent = false;
+            _selectedMode = mode;
+            _supabaseMoveNumber = serverMoveNumber;
+
+            var opponentName = "\u5bfe\u6226\u76f8\u624b";
+            if (_supabaseSession != null && !string.IsNullOrEmpty(_supabaseSession.access_token))
+            {
+                using (var playersRequest = JsonRequest(RestUrl("match_players") + "?match_id=eq." + UnityWebRequest.EscapeURL(matchId) + "&seat=eq.gote&select=player_id&limit=1", "GET", "", _supabaseSession.access_token))
+                {
+                    yield return playersRequest.SendWebRequest();
+                    if (IsSuccess(playersRequest))
+                    {
+                        var rows = MiniJson.Deserialize(playersRequest.downloadHandler.text) as List<object>;
+                        var row = rows != null && rows.Count > 0 ? rows[0] as Dictionary<string, object> : null;
+                        yield return LoadDisplayName(ValueString(row, "player_id"), value =>
+                        {
+                            if (!string.IsNullOrWhiteSpace(value))
+                                opponentName = value;
+                        });
+                    }
+                }
+            }
+
+            _supabaseStatus = opponentName + "\u3068\u30de\u30c3\u30c1\u30f3\u30b0\u3057\u307e\u3057\u305f";
+            if (_waitingInRandomMatch && _randomMatchActionMenu != null)
+            {
+                DrawMatchingStatus(_randomMatchActionMenu, _supabaseStatus);
+                yield return new WaitForSeconds(0.85f);
+                _waitingInRandomMatch = false;
+                _randomMatchActionMenu = null;
+                yield return AnimateCurrentModeSelectionTransition(OpenGameAfterMatched(mode, authoritativeState));
+                yield break;
+            }
+
+            ShowWaitingRoom();
+            yield return new WaitForSeconds(0.85f);
+            _waitingInRandomMatch = false;
+            _randomMatchActionMenu = null;
+            yield return OpenGameAfterMatched(mode, authoritativeState);
+        }
+
+        private System.Collections.IEnumerator OpenGameAfterMatched(GameMode mode, Dictionary<string, object> authoritativeState)
+        {
+            StartGame(mode);
+            _gameStatus = "Opponent joined. Turn: " + _game.Turn;
+            TryApplyAuthoritativeState(authoritativeState);
+            ShowGame();
+            FadeInCurrentScreenFromBlack();
+            yield break;
         }
 
         private string RealtimeWebSocketUrl()
@@ -3634,23 +4187,29 @@ namespace ShogiBeyond
 
         private void ShowGame()
         {
-            var root = Panel("Game", ShogiBeyondTheme.SpaceNavy);
-            DrawAstroBackground(root);
-            Text(root, _game.Mode + " / Turn: " + _game.Turn, 34, new Vector2(0.5f, 0.95f), new Vector2(900, 60), ShogiBeyondTheme.RetroCream);
+            var root = Panel("Game", ShogiBeyondTheme.CyberBlack);
+            DrawCyberBackground(root);
+            DrawPlayerHud(root, new Vector2(0.24f, 0.93f), "Rival_07", "RANK 5", ShogiBeyondTheme.CyberPink);
+            CyberPanel(root, "TimerTop", new Vector2(0.62f, 0.93f), new Vector2(250, 88));
+            Text(root, "09:40", 48, new Vector2(0.62f, 0.93f), new Vector2(230, 72), Color.white).fontStyle = FontStyle.Bold;
+            DrawHamburger(root, new Vector2(0.91f, 0.93f));
             if (_game.IsInCheck(_game.Turn) && !_game.GameOver)
-                Text(root, "CHECK", 30, new Vector2(0.5f, 0.91f), new Vector2(300, 50), ShogiBeyondTheme.Coral);
-            Text(root, _gameStatus, 23, new Vector2(0.5f, 0.885f), new Vector2(900, 50), ShogiBeyondTheme.Mint);
-            DrawHands(root, PlayerSide.Gote, 0.82f);
+                Text(root, "CHECK", 30, new Vector2(0.5f, 0.855f), new Vector2(300, 50), ShogiBeyondTheme.Coral);
             DrawBoard(root);
-            DrawHands(root, PlayerSide.Sente, 0.18f);
-            AstroButton(root, "RESIGN", new Vector2(0.23f, 0.055f), new Vector2(260, 62), ShogiBeyondTheme.PanelBlue, ShogiBeyondTheme.Coral, () =>
+            DrawHands(root, PlayerSide.Gote, 0.82f);
+            DrawHands(root, PlayerSide.Sente, 0.205f);
+            DrawPlayerHud(root, new Vector2(0.26f, 0.1f), string.IsNullOrWhiteSpace(_playerName) ? "Player_0824" : _playerName, "RANK 1", ShogiBeyondTheme.CyberCyan);
+            CyberPanel(root, "TimerBottom", new Vector2(0.66f, 0.1f), new Vector2(250, 88));
+            Text(root, "09:52", 48, new Vector2(0.66f, 0.1f), new Vector2(230, 72), ShogiBeyondTheme.CyberCyan).fontStyle = FontStyle.Bold;
+            Text(root, _gameStatus, 21, new Vector2(0.5f, 0.045f), new Vector2(900, 48), WithAlpha(Color.white, 0.82f));
+            CyberButton(root, "RESIGN", new Vector2(0.24f, 0.025f), new Vector2(240, 54), ShogiBeyondTheme.CyberPink, () =>
             {
                 _game.GameOver = true;
                 _game.Winner = ShogiState.Opponent(_game.Turn);
                 _game.ResultReason = "Resigned";
                 FinishGame();
             });
-            AstroButton(root, "MENU", new Vector2(0.77f, 0.055f), new Vector2(260, 62), ShogiBeyondTheme.PanelBlue, ShogiBeyondTheme.RetroCream, ShowMode);
+            CyberButton(root, "MENU", new Vector2(0.78f, 0.025f), new Vector2(240, 54), ShogiBeyondTheme.CyberBlue, ShowMode);
 
             if (_game.GameOver)
             {
@@ -3673,15 +4232,19 @@ namespace ShogiBeyond
 
         private void DrawBoard(RectTransform root)
         {
-            var boardSize = 900f;
+            var boardSize = 860f;
             var cell = boardSize / 9f;
             var board = new GameObject("Board").AddComponent<RectTransform>();
             board.SetParent(root, false);
             board.anchorMin = board.anchorMax = new Vector2(0.5f, 0.5f);
             board.sizeDelta = new Vector2(boardSize, boardSize);
-            board.anchoredPosition = Vector2.zero;
+            board.anchoredPosition = new Vector2(0, 20);
             var bg = board.gameObject.AddComponent<Image>();
-            bg.color = new Color(0.72f, 0.54f, 0.27f);
+            bg.color = WithAlpha(ShogiBeyondTheme.CyberPanel, 0.78f);
+
+            UiBlock(board, new Vector2(0, -18), new Vector2(boardSize + 38, boardSize + 38), WithAlpha(ShogiBeyondTheme.CyberViolet, 0.22f), 12);
+            UiBlock(board, Vector2.zero, new Vector2(boardSize + 18, boardSize + 18), WithAlpha(ShogiBeyondTheme.CyberCyan, 0.72f), 10);
+            UiBlock(board, Vector2.zero, new Vector2(boardSize, boardSize), WithAlpha(ShogiBeyondTheme.CyberPanel, 0.95f), 8);
 
             for (var y = 0; y < 9; y++)
             {
@@ -3691,28 +4254,31 @@ namespace ShogiBeyond
                     var piece = _game.Board[x, y];
                     var highlight = _activeMoves.Any(m => m.To.Equals(pos));
                     var last = (_game.LastFrom.HasValue && _game.LastFrom.Value.Equals(pos)) || (_game.LastTo.HasValue && _game.LastTo.Value.Equals(pos));
-                    var color = highlight ? new Color(0.65f, 1f, 0.15f) : last ? new Color(0.15f, 0.85f, 1f) : new Color(0.84f, 0.67f, 0.36f);
-                    var label = piece == null ? "" : PieceLabel(piece.Kind);
-                    var b = Button(board, label, new Vector2((x + 0.5f) / 9f, 1f - (y + 0.5f) / 9f), new Vector2(cell - 4, cell - 4), color, () => OnBoardTap(pos));
-                    var t = b.GetComponentInChildren<Text>();
-                    t.fontSize = piece?.Kind == PieceKind.Merged ? 24 : 38;
-                    t.color = piece?.Owner == PlayerSide.Gote ? new Color(0.12f, 0.12f, 0.12f) : Color.black;
-                    if (piece?.Owner == PlayerSide.Gote) t.transform.localEulerAngles = new Vector3(0, 0, 180);
+                    var cellAnchor = new Vector2((x + 0.5f) / 9f, 1f - (y + 0.5f) / 9f);
+                    var cellPos = new Vector2((x - 4) * cell, (4 - y) * cell);
+                    UiBlock(board, cellPos, new Vector2(cell - 3, cell - 3), highlight ? WithAlpha(ShogiBeyondTheme.CyberGreen, 0.28f) : last ? WithAlpha(ShogiBeyondTheme.CyberPink, 0.26f) : WithAlpha(ShogiBeyondTheme.CyberBlack, 0.2f), 0);
+                    if (piece != null)
+                    {
+                        var glow = piece.Owner == PlayerSide.Sente ? ShogiBeyondTheme.CyberCyan : ShogiBeyondTheme.CyberPink;
+                        DrawCyberMiniPiece(board, cellAnchor, new Vector2(cell - 18, cell - 8), glow, PieceLabel(piece.Kind));
+                    }
+                    var b = Button(board, "", cellAnchor, new Vector2(cell - 4, cell - 4), WithAlpha(Color.clear, 0.01f), () => OnBoardTap(pos));
+                    b.transform.SetAsLastSibling();
                 }
             }
         }
 
         private void DrawHands(RectTransform root, PlayerSide side, float y)
         {
-            var label = side == PlayerSide.Sente ? "Sente hand" : "Gote hand";
-            Text(root, label, 24, new Vector2(0.12f, y), new Vector2(220, 46), ShogiBeyondTheme.RetroCream);
+            var label = side == PlayerSide.Sente ? "SENTE HAND" : "GOTE HAND";
+            Text(root, label, 18, new Vector2(0.13f, y), new Vector2(220, 36), WithAlpha(Color.white, 0.72f));
             var pieces = new[] { PieceKind.Pawn, PieceKind.Lance, PieceKind.Knight, PieceKind.Silver, PieceKind.Gold, PieceKind.Bishop, PieceKind.Rook };
             for (var i = 0; i < pieces.Length; i++)
             {
                 var kind = pieces[i];
                 var count = _game.Hands[side][kind];
-                var color = side == _game.Turn && count > 0 ? Color.white : new Color(0.25f, 0.25f, 0.25f);
-                Button(root, PieceLabel(kind) + "x" + count, new Vector2(0.27f + i * 0.085f, y), new Vector2(82, 56), color, () =>
+                var accent = side == _game.Turn && count > 0 ? (side == PlayerSide.Sente ? ShogiBeyondTheme.CyberCyan : ShogiBeyondTheme.CyberPink) : ShogiBeyondTheme.PanelBlue;
+                CyberButton(root, PieceLabel(kind) + "x" + count, new Vector2(0.27f + i * 0.085f, y), new Vector2(82, 50), accent, () =>
                 {
                     if (side != _game.Turn || count <= 0) return;
                     _selectedBoard = null;
