@@ -91,29 +91,61 @@ Assets/Models/ShogiPiece/
 3. Drag `shogi_piece_base.fbx` into a test scene.
    - Use `shogi_piece_base.fbx` first. Unity supports FBX by default.
    - Use `shogi_piece_base.glb` only if the project has a glTF/GLB importer package.
-4. Create a prefab from the imported object.
-5. Add a TextMeshPro text object slightly above the top face.
-6. Use the same prefab for all piece kinds and change:
-   - label text
-   - owner material / accent color
-   - rotation if gote should face the opponent
 
-## First Unity Prefab Target
+## Generate Unity Prefabs
 
-Suggested prefab name:
+Generate the current 3D board/piece prefabs from the Unity menu:
 
 ```text
-Assets/Prefabs/Board/Piece3D.prefab
+SHOGI BEYOND > 3D > Create Board And Piece Prefabs
 ```
 
-Suggested child structure:
+This creates:
 
 ```text
-Piece3D
-- Model: shogi_piece_base
-- Label: TextMeshPro
-- ClickCollider: BoxCollider
+Assets/Prefabs/Board3D/GeneratedShogiPieceBody.asset
+
+Assets/Materials/Board3D/Piece_Sente_Cyan.mat
+Assets/Materials/Board3D/Piece_Gote_Pink.mat
+Assets/Materials/Board3D/Piece_Body_Black.mat
+Assets/Materials/Board3D/Board_DarkNavy.mat
+Assets/Materials/Board3D/Board_Grid_Cyan.mat
+Assets/Materials/Board3D/Board_Cell_Highlight.mat
+
+Assets/Prefabs/Board3D/Piece3D_fu.prefab
+Assets/Prefabs/Board3D/Piece3D_kyosha.prefab
+Assets/Prefabs/Board3D/Piece3D_keima.prefab
+Assets/Prefabs/Board3D/Piece3D_ginsho.prefab
+Assets/Prefabs/Board3D/Piece3D_kinsho.prefab
+Assets/Prefabs/Board3D/Piece3D_kakugyo.prefab
+Assets/Prefabs/Board3D/Piece3D_hisha.prefab
+Assets/Prefabs/Board3D/Piece3D_ousho.prefab
+Assets/Prefabs/Board3D/Board3D.prefab
+Assets/Prefabs/Board3D/Board3D_StandardSetupPreview.prefab
 ```
+
+The current piece prefabs are generated directly in Unity. The body is an opaque black mesh, the visible skeleton is neon, and the labels are Unity `TextMesh` objects placed vertically on the top face.
+
+The materials are:
+
+- Sente: cyan / blue neon.
+- Gote: pink / red neon.
+- Board: dark navy.
+- Grid: cyan emission.
+
+To preview:
+
+1. Open `Assets/Prefabs/Board3D`.
+2. Drag `Board3D_StandardSetupPreview.prefab` into a scene.
+3. The preview contains the board and a standard initial setup.
+4. If it is not visible, select it in the Hierarchy and press `F`.
+
+Individual prefabs can also be checked:
+
+1. Drag `Board3D.prefab` into a scene.
+2. Drag one of the `Piece3D_*` prefabs above the board.
+3. Confirm the black body blocks hidden back-side skeleton lines.
+4. Confirm the visible skeleton and label color switch between sente/gote in play.
 
 ## Notes
 
@@ -121,5 +153,4 @@ Piece3D
 - Use material variants for sente/gote:
   - Sente: cyan / blue glow.
   - Gote: pink / red glow.
-- The model has a wire-only `Unity_Label_Guide_DoNotRender` object to show where the label should sit.
-- Real engraved/texture labels can be added later if TextMeshPro does not look good enough.
+- Real engraved/texture labels can be added later if `TextMesh` does not look good enough.

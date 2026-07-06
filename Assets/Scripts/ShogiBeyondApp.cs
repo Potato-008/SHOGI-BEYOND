@@ -625,6 +625,9 @@ namespace ShogiBeyond
         private readonly PieceKind?[,] _costSetup = new PieceKind?[9, 3];
         private readonly Dictionary<GameMode, int[]> _stats = new Dictionary<GameMode, int[]>();
         private readonly Queue<Action> _mainThreadActions = new Queue<Action>();
+        private ShogiBoard3DView _board3DView;
+        private Camera _board3DCamera;
+        private RenderTexture _board3DTexture;
 
         [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.AfterSceneLoad)]
         private static void Bootstrap()
@@ -4195,7 +4198,8 @@ namespace ShogiBeyond
             DrawHamburger(root, new Vector2(0.91f, 0.93f));
             if (_game.IsInCheck(_game.Turn) && !_game.GameOver)
                 Text(root, "CHECK", 30, new Vector2(0.5f, 0.855f), new Vector2(300, 50), ShogiBeyondTheme.Coral);
-            DrawBoard(root);
+            DrawBoard3D(root);
+            DrawBoardInputOverlay(root);
             DrawHands(root, PlayerSide.Gote, 0.82f);
             DrawHands(root, PlayerSide.Sente, 0.205f);
             DrawPlayerHud(root, new Vector2(0.26f, 0.1f), string.IsNullOrWhiteSpace(_playerName) ? "Player_0824" : _playerName, "RANK 1", ShogiBeyondTheme.CyberCyan);
@@ -4265,6 +4269,120 @@ namespace ShogiBeyond
                     var b = Button(board, "", cellAnchor, new Vector2(cell - 4, cell - 4), WithAlpha(Color.clear, 0.01f), () => OnBoardTap(pos));
                     b.transform.SetAsLastSibling();
                 }
+            }
+        }
+
+        private void DrawBoard3D(RectTransform root)
+        {
+            EnsureBoard3DView();
+            if (_board3DView == null || !_board3DView.IsReady)
+            {
+                DrawBoard(root);
+                return;
+            }
+
+            var raw = new GameObject("Board3DView").AddComponent<RawImage>();
+            raw.transform.SetParent(root, false);
+            var rt = raw.GetComponent<RectTransform>();
+            rt.anchorMin = rt.anchorMax = new Vector2(0.5f, 0.5f);
+            rt.sizeDelta = new Vector2(860f, 860f);
+            rt.anchoredPosition = new Vector2(0f, 20f);
+
+            var texture = EnsureBoard3DRenderTexture();
+            raw.texture = texture;
+            _board3DView.Sync(_game);
+            _board3DView.SetHighlights(_activeMoves.Select(move => move.To), _game.LastFrom, _game.LastTo);
+
+            if (_board3DCamera != null)
+                _board3DCamera.targetTexture = texture;
+        }
+
+        private void DrawBoardInputOverlay(RectTransform root)
+        {
+            var boardSize = 860f;
+            var cell = boardSize / 9f;
+            var board = new GameObject("BoardInputOverlay").AddComponent<RectTransform>();
+            board.SetParent(root, false);
+            board.anchorMin = board.anchorMax = new Vector2(0.5f, 0.5f);
+            board.sizeDelta = new Vector2(boardSize, boardSize);
+            board.anchoredPosition = new Vector2(0, 20);
+
+            for (var y = 0; y < 9; y++)
+            {
+                for (var x = 0; x < 9; x++)
+                {
+                    var pos = new BoardPos(x, y);
+                    var cellAnchor = new Vector2((x + 0.5f) / 9f, 1f - (y + 0.5f) / 9f);
+                    var b = Button(board, "", cellAnchor, new Vector2(cell - 4, cell - 4), WithAlpha(Color.clear, 0.01f), () => OnBoardTap(pos));
+                    b.transform.SetAsLastSibling();
+                }
+            }
+        }
+
+        private RenderTexture EnsureBoard3DRenderTexture()
+        {
+            if (_board3DTexture != null && _board3DTexture.IsCreated())
+                return _board3DTexture;
+
+            _board3DTexture = new RenderTexture(1024, 1024, 24, RenderTextureFormat.ARGB32)
+            {
+                name = "ShogiBoard3DTexture",
+                antiAliasing = 4
+            };
+            _board3DTexture.Create();
+            return _board3DTexture;
+        }
+
+        private void EnsureBoard3DView()
+        {
+            if (_board3DView == null)
+            {
+                var rig = new GameObject("Shogi Board 3D Rig");
+                DontDestroyOnLoad(rig);
+                rig.transform.position = new Vector3(1000f, 0f, 0f);
+                _board3DView = rig.AddComponent<ShogiBoard3DView>();
+                _board3DView.Initialize();
+            }
+
+            if (_board3DCamera == null)
+            {
+                var cameraGo = new GameObject("Shogi Board 3D Camera");
+                DontDestroyOnLoad(cameraGo);
+                _board3DCamera = cameraGo.AddComponent<Camera>();
+                _board3DCamera.clearFlags = CameraClearFlags.SolidColor;
+                _board3DCamera.backgroundColor = ShogiBeyondTheme.CyberBlack;
+                _board3DCamera.fieldOfView = 29f;
+                _board3DCamera.nearClipPlane = 0.1f;
+                _board3DCamera.farClipPlane = 80f;
+                _board3DCamera.transform.position = new Vector3(1000f, 10.6f, -6.8f);
+                _board3DCamera.transform.LookAt(new Vector3(1000f, 0f, 0.25f));
+
+                var lightGo = new GameObject("Shogi Board 3D Light");
+                DontDestroyOnLoad(lightGo);
+                lightGo.transform.position = new Vector3(1000f, 7f, -5f);
+                lightGo.transform.rotation = Quaternion.Euler(55f, 0f, 0f);
+                var light = lightGo.AddComponent<Light>();
+                light.type = LightType.Directional;
+                light.intensity = 1.15f;
+                light.color = Color.white;
+
+                var cyanLightGo = new GameObject("Shogi Board 3D Cyan Rim");
+                DontDestroyOnLoad(cyanLightGo);
+                cyanLightGo.transform.position = new Vector3(996f, 3.6f, -3f);
+                var cyanLight = cyanLightGo.AddComponent<Light>();
+                cyanLight.type = LightType.Point;
+                cyanLight.range = 9f;
+                cyanLight.intensity = 1.3f;
+                cyanLight.color = ShogiBeyondTheme.CyberCyan;
+
+                var pinkLightGo = new GameObject("Shogi Board 3D Pink Rim");
+                DontDestroyOnLoad(pinkLightGo);
+                pinkLightGo.transform.position = new Vector3(1004f, 3.6f, 3f);
+                var pinkLight = pinkLightGo.AddComponent<Light>();
+                pinkLight.type = LightType.Point;
+                pinkLight.range = 9f;
+                pinkLight.intensity = 1.2f;
+                pinkLight.color = ShogiBeyondTheme.CyberPink;
             }
         }
 
