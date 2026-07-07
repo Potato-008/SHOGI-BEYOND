@@ -629,6 +629,18 @@ namespace ShogiBeyond
         private Camera _board3DCamera;
         private RenderTexture _board3DTexture;
 
+        private readonly struct Board3DLayout
+        {
+            public Board3DLayout(Vector2 center, float size)
+            {
+                Center = center;
+                Size = size;
+            }
+
+            public Vector2 Center { get; }
+            public float Size { get; }
+        }
+
         [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.AfterSceneLoad)]
         private static void Bootstrap()
         {
@@ -3122,7 +3134,23 @@ namespace ShogiBeyond
                 yield return request.SendWebRequest();
                 if (!IsSuccess(request))
                 {
-                    _gameStatus = "Server rejected move: " + ResponseSummary(request);
+                    var responseSummary = ResponseSummary(request);
+                    if (request.responseCode == 403 && responseSummary.Contains("This user is not a player in the match"))
+                    {
+                        StopRealtimeSubscription();
+                        _supabaseLastRoomId = "";
+                        _supabaseLastMatchId = "";
+                        _supabaseMoveNumber = 0;
+                        _waitingInRandomMatch = false;
+                        _waitingForOpponent = false;
+                        _randomMatchActionMenu = null;
+                        ApplyAcceptedLocalMove(move, promote);
+                        _gameStatus = "Stale online match cleared. Move accepted locally. Turn: " + _game.Turn;
+                        ShowGame();
+                        yield break;
+                    }
+
+                    _gameStatus = "Server rejected move: " + responseSummary;
                     ShowGame();
                     yield break;
                 }
@@ -3235,7 +3263,7 @@ namespace ShogiBeyond
                     _supabaseLastMatchId = matchId;
                     _supabaseMoveNumber = Convert.ToInt32(ValueNumber(match, "move_number", 0));
                     _supabaseStatus = "Joined room " + code + " as gote. Match: " + matchId;
-                    StartGame(mode);
+                    StartGame(mode, true);
                     TryApplyAuthoritativeState(match.ContainsKey("authoritative_state") ? match["authoritative_state"] as Dictionary<string, object> : null);
                     StartRealtimeSubscription(matchId);
                 }
@@ -3765,7 +3793,7 @@ namespace ShogiBeyond
 
         private System.Collections.IEnumerator OpenGameAfterMatched(GameMode mode, Dictionary<string, object> authoritativeState)
         {
-            StartGame(mode);
+            StartGame(mode, true);
             _gameStatus = "Opponent joined. Turn: " + _game.Turn;
             TryApplyAuthoritativeState(authoritativeState);
             ShowGame();
@@ -4172,13 +4200,25 @@ namespace ShogiBeyond
             AstroButton(root, "RETRY", new Vector2(0.5f, 0.4f), new Vector2(440, 78), ShogiBeyondTheme.AlertRed, ShogiBeyondTheme.RetroCream, ShowTitle);
         }
 
-        private void StartGame(GameMode mode)
+        private void StartGame(GameMode mode, bool onlineMatch = false)
         {
             if (mode == GameMode.CpuBattle)
             {
                 ShowMode();
                 return;
             }
+
+            if (!onlineMatch)
+            {
+                StopRealtimeSubscription();
+                _supabaseLastRoomId = "";
+                _supabaseLastMatchId = "";
+                _supabaseMoveNumber = 0;
+                _waitingInRandomMatch = false;
+                _waitingForOpponent = false;
+                _randomMatchActionMenu = null;
+            }
+
             _selectedMode = mode;
             _game = ShogiState.CreateStandard(mode);
             _selectedBoard = null;
@@ -4198,8 +4238,9 @@ namespace ShogiBeyond
             DrawHamburger(root, new Vector2(0.91f, 0.93f));
             if (_game.IsInCheck(_game.Turn) && !_game.GameOver)
                 Text(root, "CHECK", 30, new Vector2(0.5f, 0.855f), new Vector2(300, 50), ShogiBeyondTheme.Coral);
-            DrawBoard3D(root);
-            DrawBoardInputOverlay(root);
+            var boardLayout = CalculateBoard3DLayout();
+            DrawBoard3D(root, boardLayout);
+            DrawBoardInputOverlay(root, boardLayout);
             DrawHands(root, PlayerSide.Gote, 0.82f);
             DrawHands(root, PlayerSide.Sente, 0.205f);
             DrawPlayerHud(root, new Vector2(0.26f, 0.1f), string.IsNullOrWhiteSpace(_playerName) ? "Player_0824" : _playerName, "RANK 1", ShogiBeyondTheme.CyberCyan);
@@ -4236,13 +4277,14 @@ namespace ShogiBeyond
 
         private void DrawBoard(RectTransform root)
         {
-            var boardSize = 860f;
+            var layout = CalculateBoard3DLayout();
+            var boardSize = layout.Size;
             var cell = boardSize / 9f;
             var board = new GameObject("Board").AddComponent<RectTransform>();
             board.SetParent(root, false);
             board.anchorMin = board.anchorMax = new Vector2(0.5f, 0.5f);
             board.sizeDelta = new Vector2(boardSize, boardSize);
-            board.anchoredPosition = new Vector2(0, 20);
+            board.anchoredPosition = layout.Center;
             var bg = board.gameObject.AddComponent<Image>();
             bg.color = WithAlpha(ShogiBeyondTheme.CyberPanel, 0.78f);
 
@@ -4257,10 +4299,10 @@ namespace ShogiBeyond
                     var pos = new BoardPos(x, y);
                     var piece = _game.Board[x, y];
                     var highlight = _activeMoves.Any(m => m.To.Equals(pos));
-                    var last = (_game.LastFrom.HasValue && _game.LastFrom.Value.Equals(pos)) || (_game.LastTo.HasValue && _game.LastTo.Value.Equals(pos));
                     var cellAnchor = new Vector2((x + 0.5f) / 9f, 1f - (y + 0.5f) / 9f);
                     var cellPos = new Vector2((x - 4) * cell, (4 - y) * cell);
-                    UiBlock(board, cellPos, new Vector2(cell - 3, cell - 3), highlight ? WithAlpha(ShogiBeyondTheme.CyberGreen, 0.28f) : last ? WithAlpha(ShogiBeyondTheme.CyberPink, 0.26f) : WithAlpha(ShogiBeyondTheme.CyberBlack, 0.2f), 0);
+                    var selected = _selectedBoard.HasValue && _selectedBoard.Value.Equals(pos);
+                    UiBlock(board, cellPos, new Vector2(cell - 3, cell - 3), selected ? WithAlpha(ShogiBeyondTheme.Sun, 0.34f) : highlight ? WithAlpha(ShogiBeyondTheme.CyberGreen, 0.28f) : WithAlpha(ShogiBeyondTheme.CyberBlack, 0.2f), 0);
                     if (piece != null)
                     {
                         var glow = piece.Owner == PlayerSide.Sente ? ShogiBeyondTheme.CyberCyan : ShogiBeyondTheme.CyberPink;
@@ -4272,7 +4314,7 @@ namespace ShogiBeyond
             }
         }
 
-        private void DrawBoard3D(RectTransform root)
+        private void DrawBoard3D(RectTransform root, Board3DLayout layout)
         {
             EnsureBoard3DView();
             if (_board3DView == null || !_board3DView.IsReady)
@@ -4285,38 +4327,67 @@ namespace ShogiBeyond
             raw.transform.SetParent(root, false);
             var rt = raw.GetComponent<RectTransform>();
             rt.anchorMin = rt.anchorMax = new Vector2(0.5f, 0.5f);
-            rt.sizeDelta = new Vector2(860f, 860f);
-            rt.anchoredPosition = new Vector2(0f, 20f);
+            rt.sizeDelta = new Vector2(layout.Size, layout.Size);
+            rt.anchoredPosition = layout.Center;
 
             var texture = EnsureBoard3DRenderTexture();
             raw.texture = texture;
             _board3DView.Sync(_game);
-            _board3DView.SetHighlights(_activeMoves.Select(move => move.To), _game.LastFrom, _game.LastTo);
+            _board3DView.SetHighlights(_activeMoves.Select(move => move.To), _selectedBoard);
 
             if (_board3DCamera != null)
+            {
+                ConfigureBoard3DCamera();
                 _board3DCamera.targetTexture = texture;
+            }
         }
 
-        private void DrawBoardInputOverlay(RectTransform root)
+        private void DrawBoardInputOverlay(RectTransform root, Board3DLayout layout)
         {
-            var boardSize = 860f;
-            var cell = boardSize / 9f;
             var board = new GameObject("BoardInputOverlay").AddComponent<RectTransform>();
             board.SetParent(root, false);
             board.anchorMin = board.anchorMax = new Vector2(0.5f, 0.5f);
-            board.sizeDelta = new Vector2(boardSize, boardSize);
-            board.anchoredPosition = new Vector2(0, 20);
+            board.sizeDelta = new Vector2(layout.Size, layout.Size);
+            board.anchoredPosition = layout.Center;
+            var image = board.gameObject.AddComponent<Image>();
+            image.color = WithAlpha(Color.clear, 0.01f);
+            board.gameObject.AddComponent<Board3DInputSurface>().Initialize(_board3DCamera, OnBoardTap);
+        }
 
-            for (var y = 0; y < 9; y++)
-            {
-                for (var x = 0; x < 9; x++)
-                {
-                    var pos = new BoardPos(x, y);
-                    var cellAnchor = new Vector2((x + 0.5f) / 9f, 1f - (y + 0.5f) / 9f);
-                    var b = Button(board, "", cellAnchor, new Vector2(cell - 4, cell - 4), WithAlpha(Color.clear, 0.01f), () => OnBoardTap(pos));
-                    b.transform.SetAsLastSibling();
-                }
-            }
+        private Board3DLayout CalculateBoard3DLayout()
+        {
+            var canvasSize = CalculateCanvasReferenceSize();
+            var horizontalPadding = Mathf.Lerp(4f, 14f, Mathf.InverseLerp(1080f, 1600f, canvasSize.x));
+            var topReserved = 250f;
+            var bottomReserved = 360f;
+            var availableHeight = Mathf.Max(620f, canvasSize.y - topReserved - bottomReserved);
+            var availableWidth = Mathf.Max(620f, canvasSize.x - horizontalPadding * 2f);
+            var size = Mathf.Min(availableWidth, availableHeight);
+            size = Mathf.Clamp(size, 620f, 1220f);
+
+            var topY = canvasSize.y * 0.5f - topReserved;
+            var bottomY = -canvasSize.y * 0.5f + bottomReserved;
+            var centerY = (topY + bottomY) * 0.5f;
+            return new Board3DLayout(new Vector2(0f, centerY), size);
+        }
+
+        private Vector2 CalculateCanvasReferenceSize()
+        {
+            if (Screen.width <= 0 || Screen.height <= 0)
+                return new Vector2(1080f, 1920f);
+
+            var scaler = _canvas != null ? _canvas.GetComponent<CanvasScaler>() : null;
+            var reference = scaler != null ? scaler.referenceResolution : new Vector2(1080f, 1920f);
+            var match = scaler != null ? scaler.matchWidthOrHeight : 0f;
+            var widthScale = Screen.width / reference.x;
+            var heightScale = Screen.height / reference.y;
+            var logWidth = Mathf.Log(widthScale, 2f);
+            var logHeight = Mathf.Log(heightScale, 2f);
+            var scale = Mathf.Pow(2f, Mathf.Lerp(logWidth, logHeight, match));
+            if (scale <= 0.0001f)
+                return reference;
+
+            return new Vector2(Screen.width / scale, Screen.height / scale);
         }
 
         private RenderTexture EnsureBoard3DRenderTexture()
@@ -4351,11 +4422,9 @@ namespace ShogiBeyond
                 _board3DCamera = cameraGo.AddComponent<Camera>();
                 _board3DCamera.clearFlags = CameraClearFlags.SolidColor;
                 _board3DCamera.backgroundColor = ShogiBeyondTheme.CyberBlack;
-                _board3DCamera.fieldOfView = 29f;
                 _board3DCamera.nearClipPlane = 0.1f;
                 _board3DCamera.farClipPlane = 80f;
-                _board3DCamera.transform.position = new Vector3(1000f, 10.6f, -6.8f);
-                _board3DCamera.transform.LookAt(new Vector3(1000f, 0f, 0.25f));
+                ConfigureBoard3DCamera();
 
                 var lightGo = new GameObject("Shogi Board 3D Light");
                 DontDestroyOnLoad(lightGo);
@@ -4386,6 +4455,47 @@ namespace ShogiBeyond
             }
         }
 
+        private void ConfigureBoard3DCamera()
+        {
+            if (_board3DCamera == null)
+                return;
+
+            _board3DCamera.aspect = 1f;
+            _board3DCamera.transform.position = new Vector3(1000f, 16.4f, -4.15f);
+            _board3DCamera.transform.LookAt(new Vector3(1000f, 0f, 0.1f));
+            FitBoard3DCameraToFrontEdge(0.996f);
+        }
+
+        private void FitBoard3DCameraToFrontEdge(float viewportFill)
+        {
+            if (_board3DCamera == null)
+                return;
+
+            viewportFill = Mathf.Clamp(viewportFill, 0.9f, 0.998f);
+            const float boardHalf = 4.58f;
+            var centerX = 1000f;
+            var points = new[]
+            {
+                new Vector3(centerX - boardHalf, 0.00f, -boardHalf),
+                new Vector3(centerX + boardHalf, 0.00f, -boardHalf),
+                new Vector3(centerX - boardHalf, 0.64f, -boardHalf),
+                new Vector3(centerX + boardHalf, 0.64f, -boardHalf),
+            };
+
+            var maxHorizontalTan = 0f;
+            foreach (var point in points)
+            {
+                var cameraSpace = _board3DCamera.transform.InverseTransformPoint(point);
+                if (cameraSpace.z <= 0.0001f)
+                    continue;
+
+                maxHorizontalTan = Mathf.Max(maxHorizontalTan, Mathf.Abs(cameraSpace.x) / cameraSpace.z);
+            }
+
+            var requiredTan = maxHorizontalTan / Mathf.Max(0.0001f, _board3DCamera.aspect) / viewportFill;
+            _board3DCamera.fieldOfView = Mathf.Clamp(Mathf.Atan(requiredTan) * Mathf.Rad2Deg * 2f, 18f, 45f);
+        }
+
         private void DrawHands(RectTransform root, PlayerSide side, float y)
         {
             var label = side == PlayerSide.Sente ? "SENTE HAND" : "GOTE HAND";
@@ -4410,6 +4520,12 @@ namespace ShogiBeyond
         private void OnBoardTap(BoardPos pos)
         {
             if (_game.GameOver) return;
+            if (_selectedBoard.HasValue && _selectedBoard.Value.Equals(pos))
+            {
+                StartCoroutine(ClearBoardSelectionWithHighlightFade());
+                return;
+            }
+
             var selectedMove = _activeMoves.FirstOrDefault(m => m.To.Equals(pos));
             if (selectedMove != null)
             {
@@ -4433,6 +4549,17 @@ namespace ShogiBeyond
             _selectedHand = null;
             _activeMoves.Clear();
             _gameStatus = piece == null ? "Empty square. Tap your piece first." : "That is not the current player's piece.";
+            ShowGame();
+        }
+
+        private IEnumerator ClearBoardSelectionWithHighlightFade()
+        {
+            _board3DView?.FadeOutHighlights(0.22f);
+            _selectedBoard = null;
+            _selectedHand = null;
+            _activeMoves.Clear();
+            _gameStatus = "Selection cleared.";
+            yield return new WaitForSeconds(0.22f);
             ShowGame();
         }
 
@@ -4788,6 +4915,58 @@ namespace ShogiBeyond
             {
                 while (_index < _json.Length && char.IsWhiteSpace(_json[_index])) _index++;
             }
+        }
+    }
+
+    public sealed class Board3DInputSurface : MonoBehaviour, IPointerClickHandler
+    {
+        private Camera _boardCamera;
+        private Action<BoardPos> _onBoardTap;
+
+        public void Initialize(Camera boardCamera, Action<BoardPos> onBoardTap)
+        {
+            _boardCamera = boardCamera;
+            _onBoardTap = onBoardTap;
+        }
+
+        public void OnPointerClick(PointerEventData eventData)
+        {
+            if (_boardCamera == null || _onBoardTap == null)
+                return;
+
+            var rectTransform = transform as RectTransform;
+            if (rectTransform == null)
+                return;
+
+            if (!RectTransformUtility.ScreenPointToLocalPointInRectangle(rectTransform, eventData.position, null, out var localPoint))
+                return;
+
+            var rect = rectTransform.rect;
+            if (rect.width <= 0.0001f || rect.height <= 0.0001f)
+                return;
+
+            var viewport = new Vector3(
+                Mathf.InverseLerp(rect.xMin, rect.xMax, localPoint.x),
+                Mathf.InverseLerp(rect.yMin, rect.yMax, localPoint.y),
+                0f);
+
+            var ray = _boardCamera.ViewportPointToRay(viewport);
+            if (Mathf.Abs(ray.direction.y) <= 0.0001f)
+                return;
+
+            var t = -ray.origin.y / ray.direction.y;
+            if (t < 0f)
+                return;
+
+            var hit = ray.origin + ray.direction * t;
+            var localX = hit.x - 1000f;
+            var localZ = hit.z;
+            var boardX = Mathf.FloorToInt(localX + 4.5f);
+            var boardY = Mathf.FloorToInt(4.5f - localZ);
+            if (boardX < 0 || boardX > 8 || boardY < 0 || boardY > 8)
+                return;
+
+            _onBoardTap(new BoardPos(boardX, boardY));
         }
     }
 

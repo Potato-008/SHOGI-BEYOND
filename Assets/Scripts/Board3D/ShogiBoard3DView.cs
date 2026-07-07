@@ -11,7 +11,7 @@ namespace ShogiBeyond
         private GameObject _boardPrefab;
         private GameObject _boardInstance;
         private Material _moveHighlightMaterial;
-        private Material _lastMoveHighlightMaterial;
+        private Material _selectedHighlightMaterial;
 
         public bool IsReady { get; private set; }
 
@@ -35,7 +35,7 @@ namespace ShogiBeyond
             _highlightRoot = new GameObject("Highlights").transform;
             _highlightRoot.SetParent(transform, false);
             _moveHighlightMaterial = CreateHighlightMaterial("MoveHighlight_Cyan", new Color(0f, 0.95f, 1f, 0.38f), new Color(0f, 0.9f, 1f), 1.8f);
-            _lastMoveHighlightMaterial = CreateHighlightMaterial("LastMoveHighlight_Pink", new Color(1f, 0.1f, 0.58f, 0.42f), new Color(1f, 0.08f, 0.55f), 1.6f);
+            _selectedHighlightMaterial = CreateHighlightMaterial("SelectedHighlight_Gold", new Color(1f, 0.82f, 0.16f, 0.46f), new Color(1f, 0.72f, 0.08f), 1.9f);
 
             if (_boardPrefab != null)
                 _boardInstance = Instantiate(_boardPrefab, transform);
@@ -64,22 +64,35 @@ namespace ShogiBeyond
             }
         }
 
-        public void SetHighlights(IEnumerable<BoardPos> moveTargets, BoardPos? lastFrom, BoardPos? lastTo)
+        public void SetHighlights(IEnumerable<BoardPos> moveTargets, BoardPos? selected)
         {
             Initialize();
             ClearHighlights();
             if (!IsReady)
                 return;
 
-            if (lastFrom.HasValue)
-                CreateHighlight(lastFrom.Value, _lastMoveHighlightMaterial, 0.82f);
-            if (lastTo.HasValue)
-                CreateHighlight(lastTo.Value, _lastMoveHighlightMaterial, 0.88f);
+            if (selected.HasValue)
+                CreateHighlight(selected.Value, _selectedHighlightMaterial, 0.94f);
             if (moveTargets == null)
                 return;
 
             foreach (var target in moveTargets)
                 CreateHighlight(target, _moveHighlightMaterial, 0.72f);
+        }
+
+        public void FadeOutHighlights(float duration)
+        {
+            if (_highlightRoot == null)
+                return;
+
+            for (var i = _highlightRoot.childCount - 1; i >= 0; i--)
+            {
+                var fade = _highlightRoot.GetChild(i).GetComponent<ShogiBoard3DHighlightFade>();
+                if (fade != null)
+                    fade.FadeOutAndDestroy(duration);
+                else
+                    Destroy(_highlightRoot.GetChild(i).gameObject);
+            }
         }
 
         private void LoadPiece(PieceKind kind, string prefabName)
@@ -131,7 +144,9 @@ namespace ShogiBeyond
             highlight.transform.localPosition = new Vector3(pos.X - 4f, 0.034f, 4f - pos.Y);
             highlight.transform.localScale = new Vector3(size, 0.012f, size);
             var renderer = highlight.GetComponent<Renderer>();
-            renderer.sharedMaterial = material;
+            var runtimeMaterial = new Material(material);
+            renderer.sharedMaterial = runtimeMaterial;
+            highlight.AddComponent<ShogiBoard3DHighlightFade>().FadeIn(renderer, runtimeMaterial, 0.18f);
             var collider = highlight.GetComponent<Collider>();
             if (collider != null)
                 Destroy(collider);
@@ -148,7 +163,21 @@ namespace ShogiBeyond
             if (material.HasProperty("_EmissionColor"))
                 material.SetColor("_EmissionColor", emissionColor * emissionStrength);
             material.EnableKeyword("_EMISSION");
+            SetMaterialFloat(material, "_Surface", 1f);
+            SetMaterialFloat(material, "_Blend", 0f);
+            SetMaterialFloat(material, "_ZWrite", 0f);
+            SetMaterialFloat(material, "_SrcBlend", (float)UnityEngine.Rendering.BlendMode.SrcAlpha);
+            SetMaterialFloat(material, "_DstBlend", (float)UnityEngine.Rendering.BlendMode.OneMinusSrcAlpha);
+            material.renderQueue = (int)UnityEngine.Rendering.RenderQueue.Transparent;
+            material.SetOverrideTag("RenderType", "Transparent");
+            material.EnableKeyword("_SURFACE_TYPE_TRANSPARENT");
             return material;
+        }
+
+        private static void SetMaterialFloat(Material material, string property, float value)
+        {
+            if (material.HasProperty(property))
+                material.SetFloat(property, value);
         }
 
         private static PieceKind BasePrefabKind(PieceKind kind)
@@ -187,6 +216,75 @@ namespace ShogiBeyond
                 case PieceKind.Merged: return "\u5408";
                 default: return "?";
             }
+        }
+    }
+
+    public sealed class ShogiBoard3DHighlightFade : MonoBehaviour
+    {
+        private Renderer _renderer;
+        private Material _material;
+        private Color _baseColor;
+        private Color _emissionColor;
+        private float _fadeDuration = 0.18f;
+        private float _elapsed;
+        private bool _fadeOut;
+
+        public void FadeIn(Renderer targetRenderer, Material material, float duration)
+        {
+            _renderer = targetRenderer;
+            _material = material;
+            _fadeDuration = Mathf.Max(0.01f, duration);
+            _elapsed = 0f;
+            _fadeOut = false;
+            _baseColor = GetColor("_BaseColor", GetColor("_Color", Color.white));
+            _emissionColor = GetColor("_EmissionColor", Color.black);
+            ApplyAlpha(0f);
+        }
+
+        public void FadeOutAndDestroy(float duration)
+        {
+            _renderer = GetComponent<Renderer>();
+            _material = _renderer != null ? _renderer.sharedMaterial : null;
+            if (_material == null)
+            {
+                Destroy(gameObject);
+                return;
+            }
+
+            _fadeDuration = Mathf.Max(0.01f, duration);
+            _elapsed = 0f;
+            _fadeOut = true;
+        }
+
+        private void Update()
+        {
+            if (_material == null || _renderer == null)
+                return;
+
+            _elapsed += Time.deltaTime;
+            var t = Mathf.Clamp01(_elapsed / _fadeDuration);
+            var eased = t * t * (3f - 2f * t);
+            ApplyAlpha(_fadeOut ? 1f - eased : eased);
+
+            if (_fadeOut && t >= 1f)
+                Destroy(gameObject);
+        }
+
+        private Color GetColor(string property, Color fallback)
+        {
+            return _material != null && _material.HasProperty(property) ? _material.GetColor(property) : fallback;
+        }
+
+        private void ApplyAlpha(float alphaScale)
+        {
+            var color = _baseColor;
+            color.a = _baseColor.a * alphaScale;
+            if (_material.HasProperty("_BaseColor"))
+                _material.SetColor("_BaseColor", color);
+            if (_material.HasProperty("_Color"))
+                _material.SetColor("_Color", color);
+            if (_material.HasProperty("_EmissionColor"))
+                _material.SetColor("_EmissionColor", _emissionColor * alphaScale);
         }
     }
 }
