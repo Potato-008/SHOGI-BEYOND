@@ -285,7 +285,7 @@ namespace ShogiBeyond
                     {
                         GameOver = true;
                         Winner = Turn;
-                        ResultReason = "King captured";
+                        ResultReason = "王将を捕獲";
                     }
                 }
                 if ((promote || move.MustPromote) && CanPromoteKind(moving.Kind))
@@ -628,6 +628,7 @@ namespace ShogiBeyond
         private ShogiBoard3DView _board3DView;
         private Camera _board3DCamera;
         private RenderTexture _board3DTexture;
+        private Texture2D _cyberTunnelBackgroundTexture;
 
         private readonly struct Board3DLayout
         {
@@ -747,21 +748,39 @@ namespace ShogiBeyond
 
         private void DrawCyberBackground(RectTransform root)
         {
-            AstroBlock(root, new Vector2(0.5f, 0.5f), new Vector2(1120, 1980), ShogiBeyondTheme.CyberBlack, 0f, 0);
-            for (var i = 0; i < 34; i++)
-            {
-                var y = 0.05f + i * 0.028f;
-                AstroBlock(root, new Vector2(0.5f, y), new Vector2(1080, 2), WithAlpha(ShogiBeyondTheme.CyberBlue, i % 4 == 0 ? 0.2f : 0.08f), 0f, 0);
-            }
+            DrawCyberTunnelBackground(root);
+        }
 
-            for (var i = 0; i < 18; i++)
-            {
-                var x = 0.06f + i * 0.052f;
-                AstroBlock(root, new Vector2(x, 0.52f), new Vector2(2, 1460), WithAlpha(ShogiBeyondTheme.CyberCyan, i % 3 == 0 ? 0.08f : 0.035f), 0f, 0);
-            }
+        private void DrawCyberTunnelBackground(RectTransform root)
+        {
+            var raw = new GameObject("CyberTunnelBackground").AddComponent<RawImage>();
+            raw.transform.SetParent(root, false);
+            var rt = raw.GetComponent<RectTransform>();
+            rt.anchorMin = Vector2.zero;
+            rt.anchorMax = Vector2.one;
+            rt.offsetMin = Vector2.zero;
+            rt.offsetMax = Vector2.zero;
+            raw.raycastTarget = false;
+            raw.texture = EnsureCyberTunnelBackgroundTexture();
+            raw.color = raw.texture == null ? ShogiBeyondTheme.CyberBlack : Color.white;
+            if (raw.texture != null)
+                ApplyCoverUv(raw, raw.texture);
+        }
 
-            DrawDotField(root, new Vector2(0.5f, 0.52f), new Vector2(980, 1500), WithAlpha(ShogiBeyondTheme.CyberCyan, 0.16f));
-            DrawCircuitBolts(root, ShogiBeyondTheme.CyberBlue, ShogiBeyondTheme.CyberViolet);
+        private static void ApplyCoverUv(RawImage raw, Texture texture)
+        {
+            var screenAspect = Screen.height <= 0 ? 9f / 16f : (float)Screen.width / Screen.height;
+            var textureAspect = texture.height <= 0 ? screenAspect : (float)texture.width / texture.height;
+            if (screenAspect > textureAspect)
+            {
+                var visibleHeight = Mathf.Clamp01(textureAspect / screenAspect);
+                raw.uvRect = new Rect(0f, (1f - visibleHeight) * 0.5f, 1f, visibleHeight);
+            }
+            else
+            {
+                var visibleWidth = Mathf.Clamp01(screenAspect / textureAspect);
+                raw.uvRect = new Rect((1f - visibleWidth) * 0.5f, 0f, visibleWidth, 1f);
+            }
         }
 
         private void DrawCircuitBolts(RectTransform root, Color a, Color b)
@@ -1920,19 +1939,7 @@ namespace ShogiBeyond
 
         private void DrawAstroBackground(RectTransform root)
         {
-            for (var i = 0; i < 44; i++)
-            {
-                var y = 0.03f + i * 0.022f;
-                AstroBlock(root, new Vector2(0.5f, y), new Vector2(1080, 2), WithAlpha(ShogiBeyondTheme.PanelBlue, i % 3 == 0 ? 0.23f : 0.12f), 0f, 0);
-            }
-
-            DrawDotField(root, new Vector2(0.5f, 0.64f), new Vector2(980, 1080), WithAlpha(ShogiBeyondTheme.RetroCream, 0.24f));
-            DrawOrbitCluster(root, new Vector2(0.2f, 0.88f), 360f, 6, WithAlpha(ShogiBeyondTheme.RetroCream, 0.19f));
-            DrawOrbitCluster(root, new Vector2(0.82f, 0.72f), 330f, 4, WithAlpha(ShogiBeyondTheme.PanelBlue, 0.62f));
-            DrawOrbitCluster(root, new Vector2(0.18f, 0.24f), 240f, 4, WithAlpha(ShogiBeyondTheme.RetroCream, 0.16f));
-            AstroCircle(root, new Vector2(0.18f, 0.825f), new Vector2(76, 76), WithAlpha(ShogiBeyondTheme.AlertRed, 0.62f));
-            AstroCircle(root, new Vector2(0.78f, 0.55f), new Vector2(34, 34), WithAlpha(ShogiBeyondTheme.Coral, 0.65f));
-            AstroCircle(root, new Vector2(0.24f, 0.71f), new Vector2(42, 42), WithAlpha(ShogiBeyondTheme.Mint, 0.45f));
+            DrawCyberTunnelBackground(root);
         }
 
         private void DrawRetroFutureGridBackground(RectTransform root)
@@ -2549,7 +2556,7 @@ namespace ShogiBeyond
                     var px = x;
                     var py = row;
                     var fixedKing = px == 4 && py == 2;
-                    var label = fixedKing ? "K" : (_costSetup[px, py].HasValue ? PieceLabel(_costSetup[px, py].Value) : "");
+                    var label = fixedKing ? "王将" : (_costSetup[px, py].HasValue ? PieceLabel(_costSetup[px, py].Value) : "");
                     if (!string.IsNullOrEmpty(label))
                         DrawCyberMiniPiece(root, new Vector2(cx, cy), new Vector2(size, size + 12), fixedKing ? ShogiBeyondTheme.CyberPink : ShogiBeyondTheme.CyberCyan, label);
                     Button(root, "", new Vector2(cx, cy), new Vector2(size, size), WithAlpha(Color.clear, 0.01f), () =>
@@ -4241,8 +4248,6 @@ namespace ShogiBeyond
             var boardLayout = CalculateBoard3DLayout();
             DrawBoard3D(root, boardLayout);
             DrawBoardInputOverlay(root, boardLayout);
-            DrawHands(root, PlayerSide.Gote, 0.82f);
-            DrawHands(root, PlayerSide.Sente, 0.205f);
             DrawPlayerHud(root, new Vector2(0.26f, 0.1f), string.IsNullOrWhiteSpace(_playerName) ? "Player_0824" : _playerName, "RANK 1", ShogiBeyondTheme.CyberCyan);
             CyberPanel(root, "TimerBottom", new Vector2(0.66f, 0.1f), new Vector2(250, 88));
             Text(root, "09:52", 48, new Vector2(0.66f, 0.1f), new Vector2(230, 72), ShogiBeyondTheme.CyberCyan).fontStyle = FontStyle.Bold;
@@ -4404,6 +4409,13 @@ namespace ShogiBeyond
             return _board3DTexture;
         }
 
+        private Texture2D EnsureCyberTunnelBackgroundTexture()
+        {
+            if (_cyberTunnelBackgroundTexture == null)
+                _cyberTunnelBackgroundTexture = Resources.Load<Texture2D>("Backgrounds/cyber_tunnel_background");
+            return _cyberTunnelBackgroundTexture;
+        }
+
         private void EnsureBoard3DView()
         {
             if (_board3DView == null)
@@ -4498,23 +4510,200 @@ namespace ShogiBeyond
 
         private void DrawHands(RectTransform root, PlayerSide side, float y)
         {
-            var label = side == PlayerSide.Sente ? "SENTE HAND" : "GOTE HAND";
-            Text(root, label, 18, new Vector2(0.13f, y), new Vector2(220, 36), WithAlpha(Color.white, 0.72f));
+            return;
+        }
+
+        private void DrawHandPieceScroller(RectTransform root, PlayerSide side, Vector2 anchor, Vector2 size)
+        {
+            var viewport = new GameObject(side + "HandViewport").AddComponent<RectTransform>();
+            viewport.SetParent(root, false);
+            viewport.anchorMin = viewport.anchorMax = anchor;
+            viewport.sizeDelta = size;
+            viewport.anchoredPosition = Vector2.zero;
+            var viewportImage = viewport.gameObject.AddComponent<Image>();
+            viewportImage.color = WithAlpha(ShogiBeyondTheme.CyberBlack, 0.34f);
+            viewportImage.sprite = RoundedSprite(10);
+            viewportImage.type = Image.Type.Sliced;
+            viewport.gameObject.AddComponent<RectMask2D>();
+
+            var content = new GameObject("HandContent").AddComponent<RectTransform>();
+            content.SetParent(viewport, false);
+            content.anchorMin = new Vector2(0f, 0.5f);
+            content.anchorMax = new Vector2(0f, 0.5f);
+            content.pivot = new Vector2(0f, 0.5f);
+            content.anchoredPosition = new Vector2(8f, 0f);
+            content.sizeDelta = new Vector2(0f, size.y);
+
+            var layout = content.gameObject.AddComponent<HorizontalLayoutGroup>();
+            layout.childAlignment = TextAnchor.MiddleLeft;
+            layout.spacing = 8f;
+            layout.padding = new RectOffset(8, 8, 0, 0);
+            layout.childControlWidth = false;
+            layout.childControlHeight = false;
+            layout.childForceExpandWidth = false;
+            layout.childForceExpandHeight = false;
+            var fitter = content.gameObject.AddComponent<ContentSizeFitter>();
+            fitter.horizontalFit = ContentSizeFitter.FitMode.PreferredSize;
+            fitter.verticalFit = ContentSizeFitter.FitMode.Unconstrained;
+
             var pieces = new[] { PieceKind.Pawn, PieceKind.Lance, PieceKind.Knight, PieceKind.Silver, PieceKind.Gold, PieceKind.Bishop, PieceKind.Rook };
+            var hasAny = false;
             for (var i = 0; i < pieces.Length; i++)
             {
                 var kind = pieces[i];
                 var count = _game.Hands[side][kind];
-                var accent = side == _game.Turn && count > 0 ? (side == PlayerSide.Sente ? ShogiBeyondTheme.CyberCyan : ShogiBeyondTheme.CyberPink) : ShogiBeyondTheme.PanelBlue;
-                CyberButton(root, PieceLabel(kind) + "x" + count, new Vector2(0.27f + i * 0.085f, y), new Vector2(82, 50), accent, () =>
-                {
-                    if (side != _game.Turn || count <= 0) return;
-                    _selectedBoard = null;
-                    _selectedHand = kind;
-                    _activeMoves = _game.LegalDrops(kind, _game.Mode == GameMode.Merge);
-                    ShowGame();
-                });
+                if (count <= 0)
+                    continue;
+
+                hasAny = true;
+                DrawHandPieceButton(content, side, kind, count);
             }
+
+            if (!hasAny)
+                DrawEmptyHandLabel(content);
+
+            var scroll = viewport.gameObject.AddComponent<ScrollRect>();
+            scroll.content = content;
+            scroll.viewport = viewport;
+            scroll.horizontal = true;
+            scroll.vertical = false;
+            scroll.movementType = ScrollRect.MovementType.Clamped;
+            scroll.inertia = true;
+            scroll.scrollSensitivity = 24f;
+        }
+
+        private void DrawHandPieceButton(RectTransform content, PlayerSide side, PieceKind kind, int count)
+        {
+            var tile = new GameObject("HandPiece_" + kind).AddComponent<RectTransform>();
+            tile.SetParent(content, false);
+            tile.sizeDelta = new Vector2(86f, 66f);
+            tile.gameObject.AddComponent<LayoutElement>().preferredWidth = 86f;
+            var button = tile.gameObject.AddComponent<Button>();
+            button.interactable = side == _game.Turn && count > 0;
+            button.onClick.AddListener(() =>
+            {
+                if (side != _game.Turn || count <= 0) return;
+                _selectedBoard = null;
+                _selectedHand = kind;
+                _activeMoves = _game.LegalDrops(kind, _game.Mode == GameMode.Merge);
+                _gameStatus = "持ち駒の" + PieceLabel(kind) + "を選択中。打てる場所: " + _activeMoves.Count;
+                ShowGame();
+            });
+
+            var accent = side == PlayerSide.Sente ? ShogiBeyondTheme.CyberCyan : ShogiBeyondTheme.CyberPink;
+            if (side != _game.Turn)
+                accent = WithAlpha(accent, 0.72f);
+            if (_selectedHand.HasValue && _selectedHand.Value == kind && side == _game.Turn)
+                UiBlock(tile, Vector2.zero, new Vector2(82f, 64f), WithAlpha(ShogiBeyondTheme.Sun, 0.18f), 10);
+
+            var shapeObject = new GameObject("PieceShape", typeof(RectTransform), typeof(CanvasRenderer));
+            shapeObject.transform.SetParent(tile, false);
+            var shape = shapeObject.AddComponent<ShogiHandPieceGraphic>();
+            shape.color = accent;
+            shape.BodyColor = WithAlpha(ShogiBeyondTheme.CyberBlack, 0.96f);
+            shape.EdgeColor = accent;
+            var shapeRt = shape.GetComponent<RectTransform>();
+            shapeRt.anchorMin = shapeRt.anchorMax = new Vector2(0.5f, 0.5f);
+            shapeRt.sizeDelta = new Vector2(56f, 60f);
+            shapeRt.anchoredPosition = new Vector2(-8f, 0f);
+
+            var text = Text(tile, PieceLabel(kind), 24, new Vector2(0.42f, 0.5f), new Vector2(46f, 54f), accent);
+            text.fontStyle = FontStyle.Bold;
+            text.raycastTarget = false;
+            var outline = text.gameObject.AddComponent<Outline>();
+            outline.effectColor = WithAlpha(accent, 0.55f);
+            outline.effectDistance = new Vector2(1f, -1f);
+
+            if (count > 1)
+            {
+                var countText = Text(tile, "\u00d7" + count, 21, new Vector2(0.79f, 0.28f), new Vector2(40f, 28f), ShogiBeyondTheme.RetroCream);
+                countText.fontStyle = FontStyle.Bold;
+                countText.raycastTarget = false;
+            }
+        }
+
+        private void DrawEmptyHandLabel(RectTransform content)
+        {
+            var holder = new GameObject("EmptyHand").AddComponent<RectTransform>();
+            holder.SetParent(content, false);
+            holder.sizeDelta = new Vector2(210f, 64f);
+            holder.gameObject.AddComponent<LayoutElement>().preferredWidth = 210f;
+            var text = Text(holder, "持ち駒なし", 22, new Vector2(0.5f, 0.5f), new Vector2(200f, 56f), WithAlpha(Color.white, 0.5f));
+            text.raycastTarget = false;
+        }
+
+        private void ShowPromotionChoice(MoveOption move)
+        {
+            ShowGame();
+            var root = _canvas.transform.childCount > 0 ? _canvas.transform.GetChild(_canvas.transform.childCount - 1) as RectTransform : null;
+            if (root == null)
+                return;
+            var useNeonPromotionModal = true;
+            if (useNeonPromotionModal)
+            {
+                DrawPromotionChoiceModal(root, move);
+                return;
+            }
+
+            var overlay = new GameObject("PromotionChoiceOverlay").AddComponent<RectTransform>();
+            overlay.SetParent(root, false);
+            overlay.anchorMin = Vector2.zero;
+            overlay.anchorMax = Vector2.one;
+            overlay.offsetMin = Vector2.zero;
+            overlay.offsetMax = Vector2.zero;
+            var blocker = overlay.gameObject.AddComponent<Image>();
+            blocker.color = WithAlpha(ShogiBeyondTheme.CyberBlack, 0.56f);
+
+            CyberPanel(overlay, "PromotionChoicePanel", new Vector2(0.5f, 0.52f), new Vector2(760f, 360f));
+            Text(overlay, "成りますか？", 44, new Vector2(0.5f, 0.58f), new Vector2(690f, 70f), ShogiBeyondTheme.RetroCream).fontStyle = FontStyle.Bold;
+            Text(overlay, PieceLabel(_game.Board[move.From.X, move.From.Y]?.Kind ?? PieceKind.Pawn) + " を成ることができます", 26, new Vector2(0.5f, 0.525f), new Vector2(690f, 58f), WithAlpha(Color.white, 0.78f));
+            CyberButton(overlay, "成る", new Vector2(0.36f, 0.45f), new Vector2(260f, 78f), ShogiBeyondTheme.CyberCyan, () =>
+            {
+                StartCoroutine(SupabaseSubmitMove(move, true));
+            });
+            CyberButton(overlay, "成らない", new Vector2(0.64f, 0.45f), new Vector2(260f, 78f), ShogiBeyondTheme.CyberViolet, () =>
+            {
+                StartCoroutine(SupabaseSubmitMove(move, false));
+            });
+        }
+
+        private void DrawPromotionChoiceModal(RectTransform root, MoveOption move)
+        {
+            var overlay = new GameObject("PromotionChoiceOverlay").AddComponent<RectTransform>();
+            overlay.SetParent(root, false);
+            overlay.anchorMin = Vector2.zero;
+            overlay.anchorMax = Vector2.one;
+            overlay.offsetMin = Vector2.zero;
+            overlay.offsetMax = Vector2.zero;
+            overlay.gameObject.AddComponent<Image>().color = WithAlpha(ShogiBeyondTheme.CyberBlack, 0.62f);
+
+            var panelSize = new Vector2(760f, 430f);
+            var panel = new GameObject("PromotionChoicePanel").AddComponent<RectTransform>();
+            panel.SetParent(overlay, false);
+            panel.anchorMin = panel.anchorMax = new Vector2(0.5f, 0.52f);
+            panel.sizeDelta = panelSize;
+            panel.anchoredPosition = Vector2.zero;
+
+            UiBlock(panel, new Vector2(12f, -12f), panelSize + new Vector2(14f, 14f), WithAlpha(ShogiBeyondTheme.CyberViolet, 0.22f), 22);
+            UiBlock(panel, Vector2.zero, panelSize, WithAlpha(ShogiBeyondTheme.CyberCyan, 0.9f), 20);
+            UiBlock(panel, Vector2.zero, panelSize - new Vector2(7f, 7f), WithAlpha(ShogiBeyondTheme.CyberBlack, 0.98f), 18);
+            UiBlock(panel, new Vector2(-250f, 166f), new Vector2(72f, 7f), ShogiBeyondTheme.CyberPink, 4);
+            UiBlock(panel, new Vector2(-170f, 166f), new Vector2(38f, 7f), ShogiBeyondTheme.Mint, 4);
+            UiBlock(panel, new Vector2(-100f, 166f), new Vector2(92f, 7f), ShogiBeyondTheme.RetroCream, 4);
+
+            var title = Text(panel, "PROMOTION", 42, new Vector2(0.5f, 0.66f), new Vector2(680f, 70f), ShogiBeyondTheme.RetroCream);
+            title.fontStyle = FontStyle.Bold;
+            var pieceName = PieceLabel(_game.Board[move.From.X, move.From.Y]?.Kind ?? PieceKind.Pawn);
+            Text(panel, pieceName + " can promote.", 25, new Vector2(0.5f, 0.52f), new Vector2(650f, 56f), WithAlpha(Color.white, 0.78f));
+
+            CyberButton(panel, "PROMOTE", new Vector2(0.34f, 0.27f), new Vector2(250f, 82f), ShogiBeyondTheme.CyberCyan, () =>
+            {
+                StartCoroutine(SupabaseSubmitMove(move, true));
+            });
+            CyberButton(panel, "KEEP", new Vector2(0.66f, 0.27f), new Vector2(250f, 82f), ShogiBeyondTheme.CyberViolet, () =>
+            {
+                StartCoroutine(SupabaseSubmitMove(move, false));
+            });
         }
 
         private void OnBoardTap(BoardPos pos)
@@ -4529,8 +4718,13 @@ namespace ShogiBeyond
             var selectedMove = _activeMoves.FirstOrDefault(m => m.To.Equals(pos));
             if (selectedMove != null)
             {
-                var promote = selectedMove.CanPromote && !selectedMove.MustPromote;
-                StartCoroutine(SupabaseSubmitMove(selectedMove, promote));
+                if (selectedMove.CanPromote && !selectedMove.MustPromote)
+                {
+                    ShowPromotionChoice(selectedMove);
+                    return;
+                }
+
+                StartCoroutine(SupabaseSubmitMove(selectedMove, selectedMove.MustPromote));
                 return;
             }
 
@@ -4540,7 +4734,7 @@ namespace ShogiBeyond
                 _selectedHand = null;
                 _selectedBoard = pos;
                 _activeMoves = _game.LegalMovesFrom(pos);
-                _gameStatus = "Selected " + PieceLabel(piece.Kind) + " at " + pos.X + "," + pos.Y + ". Legal moves: " + _activeMoves.Count;
+                _gameStatus = PieceLabel(piece.Kind) + "を選択中。移動候補: " + _activeMoves.Count;
                 ShowGame();
                 return;
             }
@@ -4548,7 +4742,7 @@ namespace ShogiBeyond
             _selectedBoard = null;
             _selectedHand = null;
             _activeMoves.Clear();
-            _gameStatus = piece == null ? "Empty square. Tap your piece first." : "That is not the current player's piece.";
+            _gameStatus = piece == null ? "先に自分の駒を選択してください。" : "現在の手番の駒ではありません。";
             ShowGame();
         }
 
@@ -4675,21 +4869,21 @@ namespace ShogiBeyond
         {
             switch (kind)
             {
-                case PieceKind.King: return "K";
-                case PieceKind.Pawn: return "P";
-                case PieceKind.Lance: return "L";
-                case PieceKind.Knight: return "N";
-                case PieceKind.Silver: return "S";
-                case PieceKind.Gold: return "G";
-                case PieceKind.Bishop: return "B";
-                case PieceKind.Rook: return "R";
-                case PieceKind.ProPawn: return "+P";
-                case PieceKind.ProLance: return "+L";
-                case PieceKind.ProKnight: return "+N";
-                case PieceKind.ProSilver: return "+S";
-                case PieceKind.Horse: return "H";
-                case PieceKind.Dragon: return "D";
-                case PieceKind.Merged: return "M";
+                case PieceKind.King: return "王将";
+                case PieceKind.Pawn: return "歩兵";
+                case PieceKind.Lance: return "香車";
+                case PieceKind.Knight: return "桂馬";
+                case PieceKind.Silver: return "銀将";
+                case PieceKind.Gold: return "金将";
+                case PieceKind.Bishop: return "角行";
+                case PieceKind.Rook: return "飛車";
+                case PieceKind.ProPawn: return "と金";
+                case PieceKind.ProLance: return "成香";
+                case PieceKind.ProKnight: return "成桂";
+                case PieceKind.ProSilver: return "成銀";
+                case PieceKind.Horse: return "龍馬";
+                case PieceKind.Dragon: return "龍王";
+                case PieceKind.Merged: return "合体";
                 default: return "?";
             }
         }
@@ -4967,6 +5161,59 @@ namespace ShogiBeyond
                 return;
 
             _onBoardTap(new BoardPos(boardX, boardY));
+        }
+    }
+
+    [RequireComponent(typeof(CanvasRenderer))]
+    public sealed class ShogiHandPieceGraphic : MaskableGraphic
+    {
+        public Color BodyColor = new Color(0.01f, 0.04f, 0.08f, 0.98f);
+        public Color EdgeColor = Color.cyan;
+
+        protected override void OnPopulateMesh(VertexHelper vh)
+        {
+            vh.Clear();
+            var rect = rectTransform.rect;
+            var body = new[]
+            {
+                new Vector2(rect.xMin + rect.width * 0.17f, rect.yMin + rect.height * 0.08f),
+                new Vector2(rect.xMax - rect.width * 0.17f, rect.yMin + rect.height * 0.08f),
+                new Vector2(rect.xMax - rect.width * 0.10f, rect.yMax - rect.height * 0.34f),
+                new Vector2(rect.center.x, rect.yMax - rect.height * 0.06f),
+                new Vector2(rect.xMin + rect.width * 0.10f, rect.yMax - rect.height * 0.34f),
+            };
+
+            AddPolygon(vh, body, BodyColor);
+            AddLine(vh, body[0], body[1], 3.5f, EdgeColor);
+            AddLine(vh, body[1], body[2], 3.5f, EdgeColor);
+            AddLine(vh, body[2], body[3], 3.5f, EdgeColor);
+            AddLine(vh, body[3], body[4], 3.5f, EdgeColor);
+            AddLine(vh, body[4], body[0], 3.5f, EdgeColor);
+            AddLine(vh, Vector2.Lerp(body[0], body[1], 0.08f), Vector2.Lerp(body[0], body[1], 0.92f), 2.2f, new Color(EdgeColor.r, EdgeColor.g, EdgeColor.b, 0.5f));
+        }
+
+        private static void AddPolygon(VertexHelper vh, Vector2[] points, Color color)
+        {
+            var start = vh.currentVertCount;
+            foreach (var point in points)
+                vh.AddVert(point, color, Vector2.zero);
+
+            vh.AddTriangle(start, start + 1, start + 2);
+            vh.AddTriangle(start, start + 2, start + 3);
+            vh.AddTriangle(start, start + 3, start + 4);
+        }
+
+        private static void AddLine(VertexHelper vh, Vector2 a, Vector2 b, float thickness, Color color)
+        {
+            var direction = (b - a).normalized;
+            var normal = new Vector2(-direction.y, direction.x) * (thickness * 0.5f);
+            var start = vh.currentVertCount;
+            vh.AddVert(a - normal, color, Vector2.zero);
+            vh.AddVert(a + normal, color, Vector2.zero);
+            vh.AddVert(b + normal, color, Vector2.zero);
+            vh.AddVert(b - normal, color, Vector2.zero);
+            vh.AddTriangle(start, start + 1, start + 2);
+            vh.AddTriangle(start, start + 2, start + 3);
         }
     }
 

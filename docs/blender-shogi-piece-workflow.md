@@ -25,7 +25,7 @@ Assets/Models/ShogiPiece/shogi_piece_base.glb
 Assets/Models/ShogiPiece/shogi_piece_base.fbx
 ```
 
-The generated model is a reusable shogi-piece base. It intentionally does not include a fixed piece character such as Pawn or King. Unity should place a TextMeshPro label above the same model and change the text per piece.
+The generated model is a reusable shogi-piece base. It intentionally does not include a fixed piece character such as `歩兵` or `王将`. Unity should place a TextMeshPro label above the same model and change the text per piece.
 
 ## Current Piece Shape Requirements
 

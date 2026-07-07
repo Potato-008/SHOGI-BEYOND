@@ -5,7 +5,7 @@
 - Runtime-generated uGUI app bootstrap. The app starts from any scene via `ShogiBeyondApp`.
 - Title, player name, mode select, gacha preview, cost setup, online lobby mock, guard, and match screens.
 - Local persistence with `PlayerPrefs` for player name, cost favorite, and local stats.
-- 9x9 shogi board, hands, turns, move highlights, last move highlight, resignation, and result display.
+- 9x9 shogi board, 3D board presentation, turns, move highlights, resignation, and result display.
 - Normal shogi initial setup.
 - Gacha shogi weighted setup with fixed kings and nifu prevention.
 - Cost shogi setup within the own three ranks, fixed king, default piece costs, cost limit, and a single favorite slot.
@@ -24,6 +24,7 @@
   3. TextMeshPro labels or texture labels on top of the piece.
   4. Sente/gote material variants using blue/cyan and pink/red neon accents.
   5. Tap/click hit detection that maps 3D board cells back to the existing `ShogiState`.
+  6. Promotion choice modal for optional promotion moves.
 
 ## 3D Asset Creation Direction
 
@@ -45,8 +46,8 @@
 - Supabase is not wired into Unity. A Unity-friendly backend option must be selected before implementing authoritative online moves.
 - CPU Battle remains menu-only, matching the existing specification.
 - Ads and ad-free entitlement are placeholders only.
-- Merge piece names and recipe-specific presentation are simplified to a single `M` board label. Movement combines material movement, with representative extra forward-two behavior for the specified pawn recipes.
-- Promotion choice currently auto-promotes when promotion is available. A modal choice should be added before release.
+- Merge piece names and recipe-specific presentation are simplified to a single `合体` board label. Movement combines material movement, with representative extra forward-two behavior for the specified pawn recipes.
+- Optional promotion now opens a cyber-styled modal choice. Forced promotion still resolves immediately.
 - Cost favorites are implemented as one slot in this first Unity pass. The specification allows up to five.
 
 ## User preparation needed
@@ -57,4 +58,4 @@
 - Provide final production Supabase URL/key or equivalent backend credentials outside committed files.
 - Provide an authoritative move-validation endpoint for online play. The client should continue sending move candidates only.
 - Choose ad SDK and purchase entitlement service if ads/ad-free purchase should ship.
-- Provide production Japanese-capable fonts for UI text. The current first pass uses built-in runtime fonts and ASCII piece labels for compatibility.
+- Provide production Japanese-capable fonts for UI text. Runtime UI now uses Japanese shogi labels, so final font selection remains important before release.
