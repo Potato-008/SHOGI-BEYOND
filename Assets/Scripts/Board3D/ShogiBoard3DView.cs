@@ -8,6 +8,7 @@ namespace ShogiBeyond
         private readonly Dictionary<PieceKind, GameObject> _piecePrefabs = new Dictionary<PieceKind, GameObject>();
         private Transform _pieceRoot;
         private Transform _highlightRoot;
+        private Transform _neonGridRoot;
         private GameObject _boardPrefab;
         private GameObject _boardInstance;
         private Material _moveHighlightMaterial;
@@ -34,11 +35,15 @@ namespace ShogiBeyond
             _pieceRoot.SetParent(transform, false);
             _highlightRoot = new GameObject("Highlights").transform;
             _highlightRoot.SetParent(transform, false);
+            _neonGridRoot = new GameObject("NeonGrid").transform;
+            _neonGridRoot.SetParent(transform, false);
             _moveHighlightMaterial = CreateHighlightMaterial("MoveHighlight_Cyan", new Color(0f, 0.95f, 1f, 0.38f), new Color(0f, 0.9f, 1f), 1.8f);
             _selectedHighlightMaterial = CreateHighlightMaterial("SelectedHighlight_Gold", new Color(1f, 0.82f, 0.16f, 0.46f), new Color(1f, 0.72f, 0.08f), 1.9f);
 
             if (_boardPrefab != null)
                 _boardInstance = Instantiate(_boardPrefab, transform);
+
+            CreateNeonGrid();
 
             IsReady = _boardPrefab != null && _piecePrefabs.Count > 0;
         }
@@ -150,6 +155,96 @@ namespace ShogiBeyond
             var collider = highlight.GetComponent<Collider>();
             if (collider != null)
                 Destroy(collider);
+        }
+
+        private void CreateNeonGrid()
+        {
+            if (_neonGridRoot == null || _neonGridRoot.childCount > 0)
+                return;
+
+            const float min = -4.5f;
+            const float y = 0.024f;
+            for (var i = 0; i <= 9; i++)
+            {
+                var p = min + i;
+                var major = i == 0 || i == 9;
+                CreateGridBar("MajorFile_" + i, new Vector3(p, y, 0f), new Vector3(major ? 0.042f : 0.018f, 0.012f, 9f), GridColorByZ(0f), major ? 2.35f : 1.35f);
+                CreateGridBar("MajorRank_" + i, new Vector3(0f, y, p), new Vector3(9f, 0.012f, major ? 0.042f : 0.018f), GridColorByZ(p), major ? 2.35f : 1.35f);
+            }
+
+            for (var i = 0; i < 9; i++)
+            {
+                for (var q = 1; q < 4; q++)
+                {
+                    var p = min + i + q * 0.25f;
+                    CreateGridBar("SubFile_" + i + "_" + q, new Vector3(p, y - 0.004f, 0f), new Vector3(0.006f, 0.006f, 9f), WithAlpha(GridColorByZ(0f), 0.42f), 0.55f);
+                    CreateGridBar("SubRank_" + i + "_" + q, new Vector3(0f, y - 0.004f, p), new Vector3(9f, 0.006f, 0.006f), WithAlpha(GridColorByZ(p), 0.42f), 0.55f);
+                }
+            }
+
+            for (var z = 1; z < 9; z++)
+            {
+                for (var x = 1; x < 9; x++)
+                {
+                    var dot = GameObject.CreatePrimitive(PrimitiveType.Sphere);
+                    dot.name = "GridDot_" + x + "_" + z;
+                    dot.transform.SetParent(_neonGridRoot, false);
+                    dot.transform.localPosition = new Vector3(min + x, y + 0.012f, min + z);
+                    dot.transform.localScale = Vector3.one * 0.072f;
+                    dot.GetComponent<Renderer>().sharedMaterial = CreateNeonMaterial("GridDotMaterial_" + x + "_" + z, GridColorByZ(min + z), 2.8f, 0.95f);
+                    var collider = dot.GetComponent<Collider>();
+                    if (collider != null)
+                        Destroy(collider);
+                }
+            }
+        }
+
+        private void CreateGridBar(string name, Vector3 position, Vector3 scale, Color color, float emission)
+        {
+            var bar = GameObject.CreatePrimitive(PrimitiveType.Cube);
+            bar.name = name;
+            bar.transform.SetParent(_neonGridRoot, false);
+            bar.transform.localPosition = position;
+            bar.transform.localScale = scale;
+            bar.GetComponent<Renderer>().sharedMaterial = CreateNeonMaterial(name + "_Material", color, emission, color.a);
+            var collider = bar.GetComponent<Collider>();
+            if (collider != null)
+                Destroy(collider);
+        }
+
+        private static Color GridColorByZ(float z)
+        {
+            var t = Mathf.InverseLerp(-4.5f, 4.5f, z);
+            return Color.Lerp(new Color(0f, 0.9f, 1f, 0.9f), new Color(1f, 0.16f, 0.72f, 0.9f), t);
+        }
+
+        private static Color WithAlpha(Color color, float alpha)
+        {
+            color.a = alpha;
+            return color;
+        }
+
+        private static Material CreateNeonMaterial(string name, Color color, float emission, float alpha)
+        {
+            color.a = alpha;
+            var shader = Shader.Find("Universal Render Pipeline/Lit") ?? Shader.Find("Standard");
+            var material = new Material(shader) { name = name };
+            if (material.HasProperty("_BaseColor"))
+                material.SetColor("_BaseColor", color);
+            if (material.HasProperty("_Color"))
+                material.SetColor("_Color", color);
+            if (material.HasProperty("_EmissionColor"))
+                material.SetColor("_EmissionColor", color * emission);
+            material.EnableKeyword("_EMISSION");
+            SetMaterialFloat(material, "_Surface", 1f);
+            SetMaterialFloat(material, "_Blend", 0f);
+            SetMaterialFloat(material, "_ZWrite", 0f);
+            SetMaterialFloat(material, "_SrcBlend", (float)UnityEngine.Rendering.BlendMode.SrcAlpha);
+            SetMaterialFloat(material, "_DstBlend", (float)UnityEngine.Rendering.BlendMode.OneMinusSrcAlpha);
+            material.renderQueue = (int)UnityEngine.Rendering.RenderQueue.Transparent;
+            material.SetOverrideTag("RenderType", "Transparent");
+            material.EnableKeyword("_SURFACE_TYPE_TRANSPARENT");
+            return material;
         }
 
         private static Material CreateHighlightMaterial(string name, Color baseColor, Color emissionColor, float emissionStrength)

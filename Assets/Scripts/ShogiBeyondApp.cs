@@ -629,6 +629,7 @@ namespace ShogiBeyond
         private Camera _board3DCamera;
         private RenderTexture _board3DTexture;
         private Texture2D _cyberTunnelBackgroundTexture;
+        private Texture2D _titleLogoTexture;
 
         private readonly struct Board3DLayout
         {
@@ -730,8 +731,6 @@ namespace ShogiBeyond
             var root = Panel("Title", ShogiBeyondTheme.CyberBlack);
             DrawCyberBackground(root);
             DrawNeonLogo(root);
-            DrawHologramPedestal(root, new Vector2(0.5f, 0.48f), 520f);
-            DrawCyberShogiPiece(root, new Vector2(0.5f, 0.54f), new Vector2(270, 390), ShogiBeyondTheme.CyberCyan, "\u5c06");
             Text(root, AppBuild, 14, new Vector2(0.5f, 0.965f), new Vector2(850, 32), WithAlpha(ShogiBeyondTheme.CyberCyan, 0.7f));
             var start = Button(root, "TAP TO START", new Vector2(0.5f, 0.195f), new Vector2(620, 90), WithAlpha(ShogiBeyondTheme.CyberPanel, 0.01f), () =>
             {
@@ -743,7 +742,6 @@ namespace ShogiBeyond
             startText.color = ShogiBeyondTheme.RetroCream;
             startText.fontStyle = FontStyle.Bold;
             startText.fontSize = 34;
-            DrawBottomNav(root, new[] { "\u304a\u77e5\u3089\u305b", "\u30c7\u30fc\u30bf\u5f15\u7d99\u304e", "\u8a2d\u5b9a" });
         }
 
         private void DrawCyberBackground(RectTransform root)
@@ -802,19 +800,29 @@ namespace ShogiBeyond
 
         private void DrawNeonLogo(RectTransform root)
         {
-            var shadow1 = Text(root, "SHOGI\nBEYOND", 100, new Vector2(0.5f, 0.765f), new Vector2(900, 260), ShogiBeyondTheme.CyberViolet);
-            shadow1.fontStyle = FontStyle.BoldAndItalic;
-            shadow1.alignment = TextAnchor.MiddleCenter;
-            var shadow2 = Text(root, "SHOGI\nBEYOND", 96, new Vector2(0.5f, 0.765f), new Vector2(900, 260), ShogiBeyondTheme.CyberCyan);
-            shadow2.fontStyle = FontStyle.BoldAndItalic;
-            shadow2.alignment = TextAnchor.MiddleCenter;
-            shadow2.GetComponent<RectTransform>().anchoredPosition = new Vector2(-8, -10);
-            var top = Text(root, "SHOGI\nBEYOND", 92, new Vector2(0.5f, 0.765f), new Vector2(900, 260), Color.white);
-            top.fontStyle = FontStyle.BoldAndItalic;
-            top.alignment = TextAnchor.MiddleCenter;
-            var outline = top.gameObject.AddComponent<Outline>();
-            outline.effectColor = ShogiBeyondTheme.CyberPink;
-            outline.effectDistance = new Vector2(3, -3);
+            var texture = EnsureTitleLogoTexture();
+            if (texture == null)
+            {
+                var fallback = Text(root, "SHOGI\nBEYOND", 92, new Vector2(0.5f, 0.775f), new Vector2(900, 260), Color.white);
+                fallback.fontStyle = FontStyle.BoldAndItalic;
+                fallback.alignment = TextAnchor.MiddleCenter;
+                return;
+            }
+
+            var logo = new GameObject("TitleLogo").AddComponent<RawImage>();
+            logo.transform.SetParent(root, false);
+            logo.raycastTarget = false;
+            logo.texture = texture;
+            logo.color = Color.white;
+            var rt = logo.GetComponent<RectTransform>();
+            rt.anchorMin = new Vector2(0f, 0.78f);
+            rt.anchorMax = new Vector2(1f, 0.78f);
+            rt.offsetMin = new Vector2(0f, 0f);
+            rt.offsetMax = new Vector2(0f, 0f);
+            var parentWidth = root.rect.width > 0f ? root.rect.width : 1080f;
+            var aspect = texture.width > 0 ? (float)texture.height / texture.width : 0.66f;
+            rt.sizeDelta = new Vector2(0f, parentWidth * aspect);
+            rt.anchoredPosition = Vector2.zero;
         }
 
         private void DrawHologramPedestal(RectTransform root, Vector2 anchor, float width)
@@ -4239,34 +4247,231 @@ namespace ShogiBeyond
         {
             var root = Panel("Game", ShogiBeyondTheme.CyberBlack);
             DrawCyberBackground(root);
-            DrawPlayerHud(root, new Vector2(0.24f, 0.93f), "Rival_07", "RANK 5", ShogiBeyondTheme.CyberPink);
-            CyberPanel(root, "TimerTop", new Vector2(0.62f, 0.93f), new Vector2(250, 88));
-            Text(root, "09:40", 48, new Vector2(0.62f, 0.93f), new Vector2(230, 72), Color.white).fontStyle = FontStyle.Bold;
-            DrawHamburger(root, new Vector2(0.91f, 0.93f));
+            DrawGameHeader(root);
+            DrawCapturedUnitsShelf(root, PlayerSide.Gote, new Vector2(0.5f, 0.82f), ShogiBeyondTheme.CyberPink, "\u76f8\u624b\u306e\u6301\u3061\u99d2", "CAPTURED UNITS");
             if (_game.IsInCheck(_game.Turn) && !_game.GameOver)
                 Text(root, "CHECK", 30, new Vector2(0.5f, 0.855f), new Vector2(300, 50), ShogiBeyondTheme.Coral);
             var boardLayout = CalculateBoard3DLayout();
+            DrawDuelBoardFrame(root, boardLayout);
             DrawBoard3D(root, boardLayout);
+            DrawBoardCoordinates(root, boardLayout);
             DrawBoardInputOverlay(root, boardLayout);
-            DrawPlayerHud(root, new Vector2(0.26f, 0.1f), string.IsNullOrWhiteSpace(_playerName) ? "Player_0824" : _playerName, "RANK 1", ShogiBeyondTheme.CyberCyan);
-            CyberPanel(root, "TimerBottom", new Vector2(0.66f, 0.1f), new Vector2(250, 88));
-            Text(root, "09:52", 48, new Vector2(0.66f, 0.1f), new Vector2(230, 72), ShogiBeyondTheme.CyberCyan).fontStyle = FontStyle.Bold;
-            Text(root, _gameStatus, 21, new Vector2(0.5f, 0.045f), new Vector2(900, 48), WithAlpha(Color.white, 0.82f));
-            CyberButton(root, "RESIGN", new Vector2(0.24f, 0.025f), new Vector2(240, 54), ShogiBeyondTheme.CyberPink, () =>
-            {
-                _game.GameOver = true;
-                _game.Winner = ShogiState.Opponent(_game.Turn);
-                _game.ResultReason = "Resigned";
-                FinishGame();
-            });
-            CyberButton(root, "MENU", new Vector2(0.78f, 0.025f), new Vector2(240, 54), ShogiBeyondTheme.CyberBlue, ShowMode);
+            DrawGameFooter(root);
+            DrawCapturedUnitsShelf(root, PlayerSide.Sente, new Vector2(0.5f, 0.105f), ShogiBeyondTheme.CyberCyan, "\u81ea\u5206\u306e\u6301\u3061\u99d2", "CAPTURED UNITS", true);
+            Text(root, _gameStatus, 18, new Vector2(0.5f, 0.016f), new Vector2(900, 34), WithAlpha(Color.white, 0.78f));
 
             if (_game.GameOver)
             {
-                var result = _game.Winner.HasValue ? (_game.Winner == PlayerSide.Sente ? "SENTE WIN" : "GOTE WIN") : "DRAW";
+                var result = _game.Winner.HasValue ? (_game.Winner == PlayerSide.Sente ? "\u5148\u624b \u52dd\u5229" : "\u5f8c\u624b \u52dd\u5229") : "\u5f15\u304d\u5206\u3051";
                 DrawAstroPanel(root, new Vector2(0.5f, 0.5f), new Vector2(850, 270), ShogiBeyondTheme.RetroCream);
                 Text(root, result + "\n" + _game.ResultReason, 58, new Vector2(0.5f, 0.5f), new Vector2(820, 220), ShogiBeyondTheme.RetroCream);
-                AstroButton(root, "SAVE COST FAVORITE", new Vector2(0.5f, 0.28f), new Vector2(520, 72), _game.Mode == GameMode.Cost ? ShogiBeyondTheme.AlertRed : ShogiBeyondTheme.PanelBlue, ShogiBeyondTheme.RetroCream, () => { if (_game.Mode == GameMode.Cost) SaveCostFavorite(); });
+                AstroButton(root, "\u30b3\u30b9\u30c8\u7de8\u6210\u3092\u4fdd\u5b58", new Vector2(0.5f, 0.28f), new Vector2(520, 72), _game.Mode == GameMode.Cost ? ShogiBeyondTheme.AlertRed : ShogiBeyondTheme.PanelBlue, ShogiBeyondTheme.RetroCream, () => { if (_game.Mode == GameMode.Cost) SaveCostFavorite(); });
+            }
+        }
+
+        private void DrawGameHeader(RectTransform root)
+        {
+            DrawDuelPlayerCard(root, new Vector2(0.18f, 0.943f), "Rival_07", "RANK 5", ShogiBeyondTheme.CyberPink);
+            DrawDuelTimer(root, new Vector2(0.5f, 0.943f), "09:40", ShogiBeyondTheme.CyberPink);
+            DrawDuelMenuButton(root, new Vector2(0.84f, 0.943f));
+        }
+
+        private void DrawGameFooter(RectTransform root)
+        {
+            var name = string.IsNullOrWhiteSpace(_playerName) ? "Player_0824" : _playerName;
+            DrawDuelPlayerCard(root, new Vector2(0.19f, 0.235f), name, "RANK 1", ShogiBeyondTheme.CyberCyan);
+            DrawDuelTimer(root, new Vector2(0.5f, 0.235f), "09:52", ShogiBeyondTheme.CyberCyan);
+            DrawDuelResignAndTurn(root, new Vector2(0.82f, 0.235f));
+        }
+
+        private void DrawDuelPlayerCard(RectTransform root, Vector2 anchor, string name, string rank, Color accent)
+        {
+            var size = new Vector2(330f, 110f);
+            AstroBlock(root, anchor + new Vector2(0.006f, -0.004f), size + new Vector2(22f, 18f), WithAlpha(accent, 0.22f), 0f, 24);
+            AstroBlock(root, anchor, size + new Vector2(10f, 10f), WithAlpha(accent, 0.86f), 0f, 22);
+            AstroBlock(root, anchor, size, WithAlpha(ShogiBeyondTheme.CyberBlack, 0.82f), 0f, 18);
+            DrawCyberAvatar(root, anchor + new Vector2(-0.115f, 0f), 78f, accent);
+            var displayName = Text(root, string.IsNullOrWhiteSpace(name) ? "Player_0824" : name, 30, anchor + new Vector2(0.025f, 0.018f), new Vector2(210f, 42f), Color.white);
+            displayName.alignment = TextAnchor.MiddleLeft;
+            displayName.fontStyle = FontStyle.Bold;
+            var rankText = Text(root, rank, 22, anchor + new Vector2(0.025f, -0.017f), new Vector2(210f, 34f), WithAlpha(Color.white, 0.82f));
+            rankText.alignment = TextAnchor.MiddleLeft;
+            AstroBlock(root, anchor + new Vector2(0.04f, -0.043f), new Vector2(190f, 8f), WithAlpha(accent, 0.94f), 0f, 5);
+            AstroBlock(root, anchor + new Vector2(0.11f, -0.043f), new Vector2(95f, 4f), WithAlpha(Color.white, 0.3f), 0f, 4);
+        }
+
+        private void DrawDuelTimer(RectTransform root, Vector2 anchor, string value, Color accent)
+        {
+            var size = new Vector2(260f, 96f);
+            AstroBlock(root, anchor + new Vector2(0.006f, -0.004f), size + new Vector2(22f, 18f), WithAlpha(accent, 0.24f), 0f, 20);
+            AstroBlock(root, anchor, size + new Vector2(8f, 8f), WithAlpha(accent, 0.9f), 0f, 18);
+            AstroBlock(root, anchor, size, WithAlpha(ShogiBeyondTheme.CyberBlack, 0.86f), 0f, 14);
+            var label = Text(root, "\u6b8b\u308a\u6642\u9593", 18, anchor + new Vector2(0f, 0.026f), new Vector2(220f, 30f), WithAlpha(Color.white, 0.74f));
+            label.alignment = TextAnchor.MiddleCenter;
+            var timer = Text(root, value, 52, anchor + new Vector2(0f, -0.012f), new Vector2(230f, 62f), accent);
+            timer.fontStyle = FontStyle.Bold;
+            timer.alignment = TextAnchor.MiddleCenter;
+            var glow = timer.gameObject.AddComponent<Outline>();
+            glow.effectColor = WithAlpha(accent, 0.55f);
+            glow.effectDistance = new Vector2(2f, -2f);
+        }
+
+        private void DrawDuelMenuButton(RectTransform root, Vector2 anchor)
+        {
+            var size = new Vector2(220f, 88f);
+            AstroBlock(root, anchor + new Vector2(0.006f, -0.004f), size + new Vector2(20f, 16f), WithAlpha(Color.black, 0.62f), 0f, 18);
+            AstroBlock(root, anchor, size + new Vector2(8f, 8f), WithAlpha(Color.white, 0.28f), 0f, 16);
+            var button = Button(root, "\u30e1\u30cb\u30e5\u30fc", anchor, size, WithAlpha(ShogiBeyondTheme.CyberBlack, 0.88f), ShowMode);
+            var text = button.GetComponentInChildren<Text>();
+            text.fontSize = 28;
+            text.fontStyle = FontStyle.Bold;
+            text.color = Color.white;
+            DrawHamburger(root, anchor + new Vector2(0.078f, 0f));
+        }
+
+        private void DrawDuelResignAndTurn(RectTransform root, Vector2 anchor)
+        {
+            var turnLabel = _game.Turn == PlayerSide.Sente ? "\u81ea\u5206\u306e\u30bf\u30fc\u30f3" : "\u76f8\u624b\u306e\u30bf\u30fc\u30f3";
+            var panel = CyberPanel(root, "TurnPanel", anchor + new Vector2(0.03f, 0.03f), new Vector2(280f, 86f));
+            Text(panel, "\u30bf\u30fc\u30f3 " + Mathf.Max(1, _supabaseMoveNumber + 1), 26, new Vector2(0.5f, 0.62f), new Vector2(250f, 34f), ShogiBeyondTheme.CyberPink).fontStyle = FontStyle.Bold;
+            Text(panel, turnLabel, 22, new Vector2(0.5f, 0.28f), new Vector2(250f, 30f), WithAlpha(Color.white, 0.86f));
+            CyberButton(root, "\u2691  \u6295\u4e86", anchor + new Vector2(-0.12f, -0.035f), new Vector2(210f, 70f), ShogiBeyondTheme.CyberPink, () =>
+            {
+                _game.GameOver = true;
+                _game.Winner = ShogiState.Opponent(_game.Turn);
+                _game.ResultReason = "\u6295\u4e86";
+                FinishGame();
+            });
+        }
+
+        private void DrawCapturedUnitsShelf(RectTransform root, PlayerSide side, Vector2 anchor, Color accent, string title, string subtitle, bool showInfo = false)
+        {
+            var size = new Vector2(1010f, 170f);
+            AstroBlock(root, anchor + new Vector2(0.008f, -0.006f), size + new Vector2(20f, 20f), WithAlpha(accent, 0.18f), 0f, 24);
+            AstroBlock(root, anchor, size + new Vector2(12f, 12f), WithAlpha(accent, 0.78f), 0f, 22);
+            AstroBlock(root, anchor, size, WithAlpha(ShogiBeyondTheme.CyberBlack, 0.72f), 0f, 18);
+            AstroBlock(root, anchor + new Vector2(0f, 0.079f), new Vector2(330f, 5f), WithAlpha(accent, 0.9f), 0f, 3);
+            var titleText = Text(root, title, 25, anchor + new Vector2(0f, 0.052f), new Vector2(360f, 32f), accent);
+            titleText.fontStyle = FontStyle.Bold;
+            Text(root, subtitle, 17, anchor + new Vector2(0f, 0.031f), new Vector2(360f, 28f), WithAlpha(Color.white, 0.76f));
+
+            var kinds = new[] { PieceKind.Pawn, PieceKind.Lance, PieceKind.Knight, PieceKind.Silver, PieceKind.Gold, PieceKind.Bishop, PieceKind.Rook };
+            var startX = -0.36f;
+            for (var i = 0; i < kinds.Length; i++)
+            {
+                var kind = kinds[i];
+                var count = _game.Hands[side][kind];
+                DrawCapturedPieceCard(root, anchor + new Vector2(startX + i * 0.12f, -0.015f), accent, ShortPieceLabel(kind), count);
+            }
+
+            Text(root, "\u2039", 70, anchor + new Vector2(-0.45f, -0.01f), new Vector2(60f, 90f), accent).fontStyle = FontStyle.Bold;
+            Text(root, "\u203a", 70, anchor + new Vector2(0.45f, -0.01f), new Vector2(60f, 90f), accent).fontStyle = FontStyle.Bold;
+            DrawCarouselDots(root, anchor + new Vector2(0f, -0.078f), accent);
+            if (showInfo)
+                DrawInfoButton(root, anchor + new Vector2(0.445f, 0.057f), accent);
+        }
+
+        private void DrawCapturedPieceCard(RectTransform root, Vector2 anchor, Color accent, string label, int count)
+        {
+            var size = new Vector2(88f, 106f);
+            AstroBlock(root, anchor + new Vector2(0.004f, -0.004f), size + new Vector2(18f, 18f), WithAlpha(accent, 0.18f), 0f, 16);
+            AstroBlock(root, anchor, size + new Vector2(8f, 8f), WithAlpha(accent, 0.84f), 0f, 14);
+            AstroBlock(root, anchor, size, WithAlpha(ShogiBeyondTheme.CyberBlack, 0.88f), 0f, 12);
+            var piece = Text(root, label, 38, anchor + new Vector2(0f, 0.014f), new Vector2(70f, 58f), accent);
+            piece.fontStyle = FontStyle.Bold;
+            var outline = piece.gameObject.AddComponent<Outline>();
+            outline.effectColor = WithAlpha(Color.white, 0.48f);
+            outline.effectDistance = new Vector2(1.4f, -1.4f);
+            var countText = Text(root, "\u00d7" + Mathf.Max(0, count), 25, anchor + new Vector2(0f, -0.034f), new Vector2(74f, 32f), Color.white);
+            countText.fontStyle = FontStyle.Bold;
+        }
+
+        private void DrawCarouselDots(RectTransform root, Vector2 anchor, Color accent)
+        {
+            for (var i = 0; i < 12; i++)
+            {
+                var w = i == 3 ? 58f : 9f;
+                var color = i == 3 ? accent : WithAlpha(Color.white, 0.36f);
+                AstroBlock(root, anchor + new Vector2((i - 5.5f) * 0.018f, 0f), new Vector2(w, 9f), color, 0f, 5);
+            }
+        }
+
+        private void DrawInfoButton(RectTransform root, Vector2 anchor, Color accent)
+        {
+            var button = Button(root, "i", anchor, new Vector2(52f, 52f), WithAlpha(ShogiBeyondTheme.CyberBlack, 0.7f), () =>
+            {
+                _gameStatus = "\u99d2\u306e\u52d5\u304d\u65b9\u8aac\u660e\u306f\u5f8c\u7d9a\u3067\u8ffd\u52a0\u3057\u307e\u3059\u3002";
+                ShowGame();
+            });
+            var image = button.GetComponent<Image>();
+            image.sprite = RoundedSprite(26);
+            image.type = Image.Type.Sliced;
+            image.color = WithAlpha(accent, 0.8f);
+            var text = button.GetComponentInChildren<Text>();
+            text.fontSize = 30;
+            text.fontStyle = FontStyle.Bold;
+            text.color = ShogiBeyondTheme.CyberBlack;
+        }
+
+        private void DrawDuelBoardFrame(RectTransform root, Board3DLayout layout)
+        {
+            var size = new Vector2(layout.Size + 58f, layout.Size + 58f);
+            var anchor = new Vector2(0.5f, 0.5f);
+            var position = layout.Center;
+            AstroBlock(root, anchor, size + new Vector2(26f, 26f), WithAlpha(ShogiBeyondTheme.CyberPink, 0.16f), 0f, 20).anchoredPosition = position + new Vector2(0f, -16f);
+            AstroBlock(root, anchor, size + new Vector2(14f, 14f), WithAlpha(ShogiBeyondTheme.CyberCyan, 0.66f), 0f, 18).anchoredPosition = position;
+            AstroBlock(root, anchor, size, WithAlpha(ShogiBeyondTheme.CyberBlack, 0.5f), 0f, 14).anchoredPosition = position;
+        }
+
+        private void DrawBoardCoordinates(RectTransform root, Board3DLayout layout)
+        {
+            var cell = layout.Size / 9f;
+            var topY = layout.Center.y + layout.Size * 0.5f + 35f;
+            var rightX = layout.Center.x + layout.Size * 0.5f + 34f;
+            for (var i = 0; i < 9; i++)
+            {
+                var x = layout.Center.x - layout.Size * 0.5f + cell * (i + 0.5f);
+                var num = (9 - i).ToString();
+                var top = Text(root, num, 28, new Vector2(0.5f, 0.5f), new Vector2(44f, 34f), ShogiBeyondTheme.CyberCyan);
+                top.GetComponent<RectTransform>().anchoredPosition = new Vector2(x, topY);
+                top.fontStyle = FontStyle.Bold;
+
+                var y = layout.Center.y + layout.Size * 0.5f - cell * (i + 0.5f);
+                var rank = Text(root, JapaneseRank(i), 25, new Vector2(0.5f, 0.5f), new Vector2(44f, 34f), ShogiBeyondTheme.CyberCyan);
+                rank.GetComponent<RectTransform>().anchoredPosition = new Vector2(rightX, y);
+                rank.fontStyle = FontStyle.Bold;
+            }
+        }
+
+        private static string JapaneseRank(int index)
+        {
+            switch (index)
+            {
+                case 0: return "\u4e00";
+                case 1: return "\u4e8c";
+                case 2: return "\u4e09";
+                case 3: return "\u56db";
+                case 4: return "\u4e94";
+                case 5: return "\u516d";
+                case 6: return "\u4e03";
+                case 7: return "\u516b";
+                default: return "\u4e5d";
+            }
+        }
+
+        private static string ShortPieceLabel(PieceKind kind)
+        {
+            switch (kind)
+            {
+                case PieceKind.Pawn: return "\u6b69";
+                case PieceKind.Lance: return "\u9999";
+                case PieceKind.Knight: return "\u6842";
+                case PieceKind.Silver: return "\u9280";
+                case PieceKind.Gold: return "\u91d1";
+                case PieceKind.Bishop: return "\u89d2";
+                case PieceKind.Rook: return "\u98db";
+                case PieceKind.Dragon: return "\u9f8d";
+                default: return "\u99d2";
             }
         }
 
@@ -4362,13 +4567,13 @@ namespace ShogiBeyond
         private Board3DLayout CalculateBoard3DLayout()
         {
             var canvasSize = CalculateCanvasReferenceSize();
-            var horizontalPadding = Mathf.Lerp(4f, 14f, Mathf.InverseLerp(1080f, 1600f, canvasSize.x));
-            var topReserved = 250f;
-            var bottomReserved = 360f;
+            var horizontalPadding = Mathf.Lerp(18f, 36f, Mathf.InverseLerp(1080f, 1600f, canvasSize.x));
+            var topReserved = 465f;
+            var bottomReserved = 590f;
             var availableHeight = Mathf.Max(620f, canvasSize.y - topReserved - bottomReserved);
             var availableWidth = Mathf.Max(620f, canvasSize.x - horizontalPadding * 2f);
             var size = Mathf.Min(availableWidth, availableHeight);
-            size = Mathf.Clamp(size, 620f, 1220f);
+            size = Mathf.Clamp(size, 680f, 1060f);
 
             var topY = canvasSize.y * 0.5f - topReserved;
             var bottomY = -canvasSize.y * 0.5f + bottomReserved;
@@ -4414,6 +4619,13 @@ namespace ShogiBeyond
             if (_cyberTunnelBackgroundTexture == null)
                 _cyberTunnelBackgroundTexture = Resources.Load<Texture2D>("Backgrounds/cyber_tunnel_background");
             return _cyberTunnelBackgroundTexture;
+        }
+
+        private Texture2D EnsureTitleLogoTexture()
+        {
+            if (_titleLogoTexture == null)
+                _titleLogoTexture = Resources.Load<Texture2D>("Logos/shogi_beyond_logo");
+            return _titleLogoTexture;
         }
 
         private void EnsureBoard3DView()
